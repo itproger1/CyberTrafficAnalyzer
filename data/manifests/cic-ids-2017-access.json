@@ -1,0 +1,46 @@
+{
+  "dataset": "CIC-IDS2017",
+  "official_landing_page": "https://www.unb.ca/cic/datasets/ids-2017.html",
+  "official_download_portal": "https://cicresearch.ca/CICDataset/CIC-IDS-2017/",
+  "checked_at": "2026-12-19",
+  "access_status": "blocked_by_registration_form",
+  "head_check": {
+    "GeneratedLabelledFlows.zip": {
+      "requested_url": "http://205.174.165.80/CICDataset/CIC-IDS-2017/Dataset/CIC-IDS-2017/GeneratedLabelledFlows.zip",
+      "http_status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "content_length": 98396,
+      "is_dataset_file": false
+    },
+    "MachineLearningCSV.zip": {
+      "requested_url": "http://205.174.165.80/CICDataset/CIC-IDS-2017/Dataset/CIC-IDS-2017/MachineLearningCSV.zip",
+      "http_status": 200,
+      "content_type": "text/html; charset=UTF-8",
+      "content_length": 98396,
+      "is_dataset_file": false
+    }
+  },
+  "not_downloaded": [
+    "CIC-IDS2017 PCAP archives",
+    "GeneratedLabelledFlows.zip",
+    "MachineLearningCSV.zip"
+  ],
+  "reason": "The official portal requires a form submission. No credentials or personal details were available, so the form was not submitted and no mirror was silently substituted.",
+  "ground_truth": {
+    "available_in_official_description": true,
+    "local_csv": false,
+    "flow_matching_performed": false,
+    "note": "The UNB page states that labelled flows are matched using timestamp, source/destination IPs, ports, protocol and attack labels. No local CSV was available to perform that comparison."
+  },
+  "official_dataset_metadata": {
+    "daily_pcap_sizes_gb": {
+      "Monday": 11.0,
+      "Tuesday": 11.0,
+      "Wednesday": 13.0,
+      "Thursday": 7.8,
+      "Friday": 8.3
+    },
+    "attack_families_listed": ["Brute Force", "DoS", "DDoS", "Heartbleed", "Web Attack", "Infiltration", "Botnet", "Port Scan"]
+  },
+  "license_or_terms": "The official page asks users to cite the CIC-IDS2017 paper when using the dataset. No local CIC file was obtained."
+}

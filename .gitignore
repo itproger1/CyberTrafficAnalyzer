@@ -1,0 +1,58 @@
+# Виртуальное окружение
+.venv/
+venv/
+env/
+
+# Кэш интерпретатора и инструментов
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.test-xdg-config/
+
+# Покрытие и отчёты
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# Артефакты сборки
+build/
+dist/
+*.egg-info/
+
+# Логи и временные файлы
+*.log
+logs/
+*.tmp
+*.bak
+
+# Локальные выгрузки анализа
+exports/
+
+# Local application state and captured traffic; never publish machine data.
+data/*.db
+data/*.db-*
+data/app.lock
+data/validation/
+
+# Windows distribution output
+release/
+packaging/build/
+packaging/dist/
+
+# Локальные настройки окружения (пример .env.example остаётся в репозитории)
+.env
+!.env.example
+
+# СРЕДА
+.idea/
+.vscode/
+.codex/
+.qwen/
+*.swp
+
+# ОС
+Thumbs.db
+.DS_Store

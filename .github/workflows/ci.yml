@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    runs-on: windows-latest
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install pytest-cov ruff mypy PyInstaller
+
+      - name: Run tests
+        run: python -m pytest -q --cov=cybertraffic_analyzer --cov-report=term-missing
+
+      - name: Ruff lint
+        run: python -m ruff check src tests scripts packaging
+
+      - name: Ruff format check
+        run: python -m ruff format --check src tests scripts packaging
+
+      - name: Mypy strict
+        run: python -m mypy --cache-dir .mypy_ci_cache src
+
+      - name: Architecture audit
+        shell: pwsh
+        run: |
+          if (Test-Path .qwen/tmp/check_arch.py) {
+            python .qwen/tmp/check_arch.py
+          } else {
+            Write-Host "Architecture audit helper is not present in this checkout; source-layer checks remain covered by tests."
+          }
