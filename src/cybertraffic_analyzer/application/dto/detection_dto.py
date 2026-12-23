@@ -31,7 +31,12 @@ from cybertraffic_analyzer.domain.security.entities.detection import (
     SecurityIncident,
     Severity,
 )
-from cybertraffic_analyzer.domain.traffic.entities.packet import MAX_PORT, is_ip_text
+from cybertraffic_analyzer.domain.traffic.entities.flow import NetworkFlow
+from cybertraffic_analyzer.domain.traffic.entities.packet import (
+    MAX_PORT,
+    NetworkPacket,
+    is_ip_text,
+)
 
 _REPEAT_COUNT_MIN: Final = 2
 """Минимальный абсолютный счётчик повторов команды свёртки: свёртка имеет
@@ -215,15 +220,28 @@ class DetectionBatch:
     движения. Факты не мутируются: батч хранит кортежи-ссылки, созданные
     рабочим.
 
+    Поля ``flows`` и ``decoded_packets`` добавлены для production-окон правил
+    и ML-инференса (план ML §4): факты не восстанавливают сущности без потерь
+    (нет ``synack_seen``, ``session_id`` пакета, полного ``FlowKey``), поэтому
+    рабочий передаёт активные потоки агрегатора и декодированные пакеты
+    дополнительно к фактам. Значение по умолчанию ``()`` сохраняет совместимость
+    существующих потребителей батча.
+
     Attributes:
         packets: факты пакетов батча.
         new_flows: факты новых потоков батча.
         flow_updates: факты переходов ``synack_seen`` батча.
+        flows: активные потоки агрегатора (открытые плюс ещё не отправленные
+            закрытые) на момент батча.
+        decoded_packets: декодированные пакеты батча (те же, что и ``packets``
+            факты, но полные сущности).
     """
 
     packets: tuple[PacketFact, ...]
     new_flows: tuple[NewFlowFact, ...]
     flow_updates: tuple[FlowUpdateFact, ...]
+    flows: tuple[NetworkFlow, ...] = ()
+    decoded_packets: tuple[NetworkPacket, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

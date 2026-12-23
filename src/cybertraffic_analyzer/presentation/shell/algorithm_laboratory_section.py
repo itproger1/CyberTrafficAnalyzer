@@ -2,6 +2,9 @@
 
 from PySide6.QtWidgets import QTabWidget, QVBoxLayout, QWidget
 
+from cybertraffic_analyzer.application.use_cases.query_ml_model_status import (
+    QueryMlModelStatusUseCase,
+)
 from cybertraffic_analyzer.presentation.components.sidebar import (
     SECTION_ARRAY_1D,
     SECTION_ARRAY_2D,
@@ -15,11 +18,15 @@ from cybertraffic_analyzer.presentation.views.array_view import ArrayView
 from cybertraffic_analyzer.presentation.views.dashboard_view import DashboardView
 from cybertraffic_analyzer.presentation.views.history_view import HistoryView
 from cybertraffic_analyzer.presentation.views.matrix_view import MatrixView
+from cybertraffic_analyzer.presentation.views.ml_intelligence_view import MlIntelligenceView
 from cybertraffic_analyzer.presentation.views.string_view import StringView
+
+SECTION_ML_INTELLIGENCE = "ml_intelligence"
+"""Laboratory-internal route id for the ML detector panel (not a sidebar route)."""
 
 
 class AlgorithmLaboratorySection(QWidget):
-    """Host the five existing Algorithm Laboratory views without modifying them."""
+    """Host the five existing Algorithm Laboratory views plus the ML panel."""
 
     _TAB_SPECS: tuple[tuple[str, str], ...] = (
         (SECTION_DASHBOARD, tr("algorithm_dashboard")),
@@ -27,9 +34,15 @@ class AlgorithmLaboratorySection(QWidget):
         (SECTION_ARRAY_2D, tr("algorithm_matrix")),
         (SECTION_STRING, tr("algorithm_string")),
         (SECTION_HISTORY, tr("algorithm_history")),
+        (SECTION_ML_INTELLIGENCE, tr("algorithm_ml")),
     )
 
-    def __init__(self, controller: AnalysisController, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        controller: AnalysisController,
+        parent: QWidget | None = None,
+        ml_status_query: QueryMlModelStatusUseCase | None = None,
+    ) -> None:
         """Create the wrapper and compose the pre-existing views."""
         super().__init__(parent)
         self._tabs = QTabWidget(self)
@@ -39,6 +52,7 @@ class AlgorithmLaboratorySection(QWidget):
             SECTION_ARRAY_2D: MatrixView(controller, self._tabs),
             SECTION_STRING: StringView(controller, self._tabs),
             SECTION_HISTORY: HistoryView(controller, self._tabs),
+            SECTION_ML_INTELLIGENCE: MlIntelligenceView(ml_status_query, self._tabs),
         }
         for section_id, title in self._TAB_SPECS:
             self._tabs.addTab(self._views[section_id], title)

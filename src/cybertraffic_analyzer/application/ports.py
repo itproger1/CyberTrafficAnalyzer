@@ -28,6 +28,7 @@ from cybertraffic_analyzer.application.dto.detection_dto import (
     RepeatApplyOutcome,
     RepeatUpdateCommand,
 )
+from cybertraffic_analyzer.application.dto.ml_dto import MlModelStatus
 from cybertraffic_analyzer.application.dto.network_dto import (
     AnalyticsQuery,
     AnalyticsSnapshot,
@@ -785,4 +786,59 @@ class SecurityModerationCommandGatewayPort(Protocol):
 
     def close(self, command: CloseEventCommand) -> ModerationGatewayOutcome:
         """Queue a close command without waiting for the writer commit."""
+        ...
+
+
+@runtime_checkable
+class AttackModelPort(Protocol):
+    """Порт ML-модели обнаружения атак для движка детектирования.
+
+    Инфраструктурный адаптер загружает обученную модель с диска, проверяет
+    совместимость вектора признаков и возвращает вероятность класса «атака».
+    Прикладной слой знает только этот протокол: библиотека обучения в
+    application не импортируется.
+    """
+
+    @property
+    def is_available(self) -> bool:
+        """Загружена ли модель и готова ли к инференсу."""
+        ...
+
+    @property
+    def model_version(self) -> str:
+        """Версия загруженной модели (идентификатор артефакта обучения)."""
+        ...
+
+    def probability(self, features: tuple[float, ...]) -> float:
+        """Вероятность класса «атака» для вектора признаков окна правила.
+
+        Args:
+            features: вектор признаков в каноническом порядке обучения.
+
+        Returns:
+            Вероятность в диапазоне от 0.0 до 1.0.
+
+        Raises:
+            ValueError: длина вектора не совпадает с ожидаемой моделью либо
+                содержит неконечное значение.
+        """
+        ...
+
+
+@runtime_checkable
+class MlModelStatusPort(Protocol):
+    """Порт статуса ML-модели для панели «Лаборатории алгоритмов».
+
+    Инфраструктурный адаптер читает sidecar-журнал метаданных обучения с
+    диска; прикладной слой видит только протокол и не выполняет файловый
+    ввод-вывод.
+    """
+
+    def status(self) -> MlModelStatus:
+        """Текущий статус модели и метаданные обучения.
+
+        Returns:
+            Носитель статуса; при отсутствующем или испорченном журнале
+            метрики остаются ``None`` — выдуманных чисел порт не возвращает.
+        """
         ...

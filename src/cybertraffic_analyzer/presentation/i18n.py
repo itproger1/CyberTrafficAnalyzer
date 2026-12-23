@@ -265,6 +265,7 @@ RU: dict[str, str] = {
     "algorithm_matrix": "Матрица",
     "algorithm_string": "Строка",
     "algorithm_history": "История",
+    "algorithm_ml": "ML-детектор",
 }
 
 ENUM_RU: dict[str, str] = {

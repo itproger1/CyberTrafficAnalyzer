@@ -15,13 +15,16 @@ import time
 import uuid
 from _thread import LockType
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from threading import Lock, RLock, get_ident
 from typing import cast
 
 from cybertraffic_analyzer.application.detection.engine import DetectionEngine
-from cybertraffic_analyzer.application.detection.registry import DetectionRuleRegistry
+from cybertraffic_analyzer.application.detection.registry import (
+    DEFAULT_RULE_DESCRIPTORS,
+    DetectionRuleRegistry,
+)
 from cybertraffic_analyzer.application.dto.analysis_dto import ExportFormat
 from cybertraffic_analyzer.application.dto.capture_dto import (
     PcapImportSnapshot,
@@ -50,6 +53,7 @@ from cybertraffic_analyzer.application.ports import (
     CapturePipelineFactoryPort,
     DetectionRuleRepositoryPort,
     LiveCaptureLifecyclePort,
+    MlModelStatusPort,
     PacketDecoderFactoryPort,
     PacketDecoderPort,
     PacketSourcePort,
@@ -92,6 +96,9 @@ from cybertraffic_analyzer.application.use_cases.query_interfaces import (
     QueryInterfacesUseCase,
 )
 from cybertraffic_analyzer.application.use_cases.query_live_monitor import QueryLiveMonitorUseCase
+from cybertraffic_analyzer.application.use_cases.query_ml_model_status import (
+    QueryMlModelStatusUseCase,
+)
 from cybertraffic_analyzer.application.use_cases.query_platform_diagnostics import (
     QueryPlatformDiagnosticsUseCase,
 )
@@ -119,12 +126,16 @@ from cybertraffic_analyzer.domain.network.entities.capture import (
     SourceCapabilities,
 )
 from cybertraffic_analyzer.domain.network.services.capture_service import open_session
-from cybertraffic_analyzer.domain.security.entities.detection import RuleConfig
+from cybertraffic_analyzer.domain.security.entities.detection import DetectionRule, RuleConfig
 from cybertraffic_analyzer.infrastructure.capture.pcap_reader import PcapFileSource
 from cybertraffic_analyzer.infrastructure.capture.platform_probe import UnavailablePlatformProbe
 from cybertraffic_analyzer.infrastructure.capture.platform_probe_linux import LinuxPlatformProbe
 from cybertraffic_analyzer.infrastructure.capture.platform_probe_windows import WindowsPlatformProbe
-from cybertraffic_analyzer.infrastructure.config.settings import Settings
+from cybertraffic_analyzer.infrastructure.config.settings import (
+    DETECTION_MODE_ML_ONLY,
+    DETECTION_MODE_RULE_BASED,
+    Settings,
+)
 from cybertraffic_analyzer.infrastructure.exporters.csv_exporter import CsvResultsExporter
 from cybertraffic_analyzer.infrastructure.exporters.json_exporter import JsonResultsExporter
 from cybertraffic_analyzer.infrastructure.logging.logger import (
@@ -605,6 +616,7 @@ class AppContainer:
     query_interfaces: QueryInterfacesUseCase
     query_live_monitor: QueryLiveMonitorUseCase
     query_platform_diagnostics: QueryPlatformDiagnosticsUseCase
+    query_ml_model_status: QueryMlModelStatusUseCase
     network_controller: NetworkController
     analytics_controller: AnalyticsController
     diagnostics_controller: DiagnosticsController
@@ -849,6 +861,101 @@ class AppContainer:
         return result
 
 
+def _disable_rules_except(
+    rules: tuple[DetectionRule, ...], anchor_rule_id: str
+) -> tuple[DetectionRule, ...]:
+    """Возвращает копию набора правил, где включено только правило-якорь.
+
+    Используется режимом ``ml_only``: пять эвристических правил отключаются,
+    ML_RF остаётся включённым.
+
+    Args:
+        rules: собранные из реестра правила.
+        anchor_rule_id: идентификатор правила, которое остаётся включённым.
+
+    Returns:
+        Новый кортеж правил; исходные объекты не изменяются.
+    """
+    adjusted: list[DetectionRule] = []
+    for rule in rules:
+        if rule.rule_id == anchor_rule_id or not rule.config.enabled:
+            adjusted.append(rule)
+        else:
+            adjusted.append(replace(rule, config=replace(rule.config, enabled=False)))
+    return tuple(adjusted)
+
+
+def _build_detection(
+    settings: Settings,
+    rule_repository: DetectionRuleRepositoryPort,
+    logger: AnalysisLogger,
+) -> tuple[
+    DetectionRuleRegistry, DetectionEngineFactory, DetectionWindowFactory, MlModelStatusPort
+]:
+    """Собирает реестр правил и фабрики Detection Engine по настройкам.
+
+    Режим ``rule_based`` даёт только пять эвристических правил. В ``hybrid``
+    и ``ml_only`` к реестру добавляется правило ``ML_RF`` с evaluator поверх
+    Random Forest-модели; если модель не загрузилась, ``ml_only`` печатает
+    предупреждение и продолжается на правилах (приложение не падает).
+
+    Args:
+        settings: настройки текущего запуска (режим, путь модели, порог).
+        rule_repository: репозиторий сохранённых конфигураций правил.
+        logger: адаптер журналирования для предупреждений о модели.
+
+    Returns:
+        Реестр правил, фабрики Engine и окон правил для конвейера захвата и
+        адаптер статуса ML-модели для панели «Лаборатории алгоритмов».
+    """
+    from cybertraffic_analyzer.infrastructure.detection.ml_rule import (
+        ML_RF_RULE_ID,
+        build_ml_rf_evaluator,
+        ml_rf_descriptor,
+    )
+    from cybertraffic_analyzer.infrastructure.detection.ml_status_reader import (
+        MlModelStatusReader,
+    )
+    from cybertraffic_analyzer.infrastructure.detection.production import (
+        ProductionDetectionFactory,
+    )
+
+    mode = settings.detection_mode
+    descriptors = DEFAULT_RULE_DESCRIPTORS
+    detector = None
+    if mode != DETECTION_MODE_RULE_BASED and settings.ml_enabled:
+        try:
+            from cybertraffic_analyzer.infrastructure.detection.ml_detector import (
+                MLAttackDetector,
+            )
+
+            detector = MLAttackDetector.try_load(Path(settings.ml_model_path), logger)
+        except Exception as exc:  # отказ адаптера не роняет сборку
+            logger.warning(f"ML-модель не инициализирована: {exc}")
+        if detector is None and mode == DETECTION_MODE_ML_ONLY:
+            logger.warning(
+                "ML-модель недоступна в режиме ml_only — детектирование продолжается правилами"
+            )
+            mode = DETECTION_MODE_RULE_BASED
+        if detector is not None:
+            evaluator = build_ml_rf_evaluator(detector, settings.ml_threshold_percent)
+            descriptors = (*descriptors, ml_rf_descriptor(settings.ml_threshold_percent, evaluator))
+
+    registry = DetectionRuleRegistry(rule_repository, descriptors)
+    rules = registry.load()
+    if mode == DETECTION_MODE_ML_ONLY:
+        rules = _disable_rules_except(rules, ML_RF_RULE_ID)
+    evaluators = registry.load_evaluators()
+    factory = ProductionDetectionFactory(rules, evaluators)
+    ml_status = MlModelStatusReader(
+        Path(settings.ml_model_path),
+        detection_mode=mode,
+        threshold_percent=settings.ml_threshold_percent,
+        model_loaded=detector is not None,
+    )
+    return registry, factory.engine_factory, factory.window_factory, ml_status
+
+
 def build_container(
     env: Mapping[str, str] | None = None,
     *,
@@ -870,10 +977,12 @@ def build_container(
             `StandardLogger` поверх стандартного `logging`.
         exporters: подмена набора экспортёров; по умолчанию CSV и JSON.
         history: подмена истории сессии; по умолчанию новая пустая история.
-        detection_engine_factory: фабрика session-bound Detection Engine; если
-            ``None``, детектирование в создаваемом pipeline отключено.
-        detection_window_factory: фабрика immutable окон правил для Worker;
-            используется вместе с ``detection_engine_factory``.
+        detection_engine_factory: явная фабрика session-bound Detection Engine
+            (подмена для тестов); по умолчанию ``None`` — фабрика строится
+            сборкой ``_build_detection`` по режиму из настроек.
+        detection_window_factory: явная фабрика immutable окон правил для
+            Worker; используется вместе с ``detection_engine_factory`` и тоже
+            имеет сборку по настройкам по умолчанию.
 
     Returns:
         Контейнер с готовыми к работе сценариями использования.
@@ -915,7 +1024,12 @@ def build_container(
             DetectionRuleRepositoryPort,
             _QueryDetectionRuleRepository(query_repository_factory),
         )
-        detection_registry = DetectionRuleRegistry(detection_rule_repository)
+        (
+            detection_registry,
+            built_engine_factory,
+            built_window_factory,
+            built_ml_status,
+        ) = _build_detection(settings, detection_rule_repository, resolved_logger)
         query_capture_sessions = QueryCaptureSessionsUseCase(query_repository_factory)
         query_analytics = QueryAnalyticsUseCase(query_repository_factory)
         query_flows = QueryFlowsUseCase(query_repository_factory)
@@ -937,6 +1051,7 @@ def build_container(
         else:
             platform_probe = UnavailablePlatformProbe(settings, system_name or sys.platform)
         query_platform_diagnostics = QueryPlatformDiagnosticsUseCase(platform_probe)
+        query_ml_model_status = QueryMlModelStatusUseCase(built_ml_status)
         pipeline_snapshot_query: PipelineSnapshotQueryPort = _ContainerPipelineSnapshotQuery(
             lifecycle
         )
@@ -981,8 +1096,8 @@ def build_container(
             persistence_factory=persistence_factory,
             settings=settings,
             logger=resolved_logger,
-            detection_engine_factory=detection_engine_factory,
-            detection_window_factory=detection_window_factory,
+            detection_engine_factory=detection_engine_factory or built_engine_factory,
+            detection_window_factory=detection_window_factory or built_window_factory,
         )
 
         def start_capture_factory(source: PacketSourcePort) -> StartCaptureUseCase:
@@ -1065,6 +1180,7 @@ def build_container(
             query_interfaces=query_interfaces,
             query_live_monitor=query_live_monitor,
             query_platform_diagnostics=query_platform_diagnostics,
+            query_ml_model_status=query_ml_model_status,
             network_controller=network_controller,
             analytics_controller=analytics_controller,
             diagnostics_controller=diagnostics_controller,
@@ -1080,6 +1196,7 @@ def build_container(
                 security_controller,
                 analytics_controller,
                 diagnostics_controller,
+                ml_status_query=query_ml_model_status,
             ),
             decoder_factory=decoder_factory,
             pcap_source_factory=pcap_source_factory,
@@ -1094,8 +1211,8 @@ def build_container(
             live_capture_lifecycle=live_capture_lifecycle,
             pcap_lifecycle=pcap_lifecycle,
             _lifecycle=lifecycle,
-            detection_engine_factory=detection_engine_factory,
-            detection_window_factory=detection_window_factory,
+            detection_engine_factory=detection_engine_factory or built_engine_factory,
+            detection_window_factory=detection_window_factory or built_window_factory,
         )
     except BaseException as exc:
         if database is not None and database_open:

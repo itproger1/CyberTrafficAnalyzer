@@ -46,6 +46,19 @@ DEFAULT_SHUTDOWN_TIMEOUT_MS = 5_000
 DEFAULT_DATA_DIR = "data"
 DEFAULT_USER_DATA_SUBDIR = "CyberTraffic Analyzer"
 
+#: Режимы детектирования (план ML §6): правила, только ML, гибрид.
+DETECTION_MODE_RULE_BASED = "rule_based"
+DETECTION_MODE_ML_ONLY = "ml_only"
+DETECTION_MODE_HYBRID = "hybrid"
+DEFAULT_DETECTION_MODE = DETECTION_MODE_HYBRID
+_KNOWN_DETECTION_MODES = frozenset(
+    {DETECTION_MODE_RULE_BASED, DETECTION_MODE_ML_ONLY, DETECTION_MODE_HYBRID}
+)
+
+DEFAULT_ML_MODEL_PATH = "data/models/rf_attack_model.joblib"
+DEFAULT_ML_THRESHOLD_PERCENT = 70
+"""Порог вероятности атаки ML-модели в процентах (1–99)."""
+
 #: Уровни журнала, которые принимает :func:`logging.Logger.setLevel`.
 _KNOWN_LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
 
@@ -71,6 +84,10 @@ _ENV_DB_MAX_MB = "CTA_DB_MAX_MB"
 _ENV_BUSY_TIMEOUT_MS = "CTA_BUSY_TIMEOUT_MS"
 _ENV_SHUTDOWN_TIMEOUT_MS = "CTA_SHUTDOWN_TIMEOUT_MS"
 _ENV_DATA_DIR = "CTA_DATA_DIR"
+_ENV_DETECTION_MODE = "CTA_DETECTION_MODE"
+_ENV_ML_MODEL_PATH = "CTA_ML_MODEL_PATH"
+_ENV_ML_THRESHOLD_PERCENT = "CTA_ML_THRESHOLD_PERCENT"
+_ENV_ML_ENABLED = "CTA_ML_ENABLED"
 
 #: Пробники границ: каждый вызывает валидацию ``PipelineConfig`` по одному полю,
 #: оставляя остальные дефолтными (валидными). Границы живут только в DTO (план §13.3).
@@ -191,6 +208,64 @@ def _export_format(env: Mapping[str, str]) -> str:
     return candidate if candidate in supported else DEFAULT_EXPORT_FORMAT
 
 
+def _detection_mode(env: Mapping[str, str]) -> str:
+    """Возвращает допустимый режим детектирования в нижнем регистре.
+
+    Args:
+        env: источник переменных окружения.
+
+    Returns:
+        ``rule_based``/``ml_only``/``hybrid``; неизвестное значение заменяется
+        значением по умолчанию.
+    """
+    candidate = _text(env, _ENV_DETECTION_MODE, DEFAULT_DETECTION_MODE).lower()
+    return candidate if candidate in _KNOWN_DETECTION_MODES else DEFAULT_DETECTION_MODE
+
+
+def _percent(env: Mapping[str, str], name: str, default: int) -> int:
+    """Возвращает процентный порог 1–99 или значение по умолчанию.
+
+    Args:
+        env: источник переменных окружения.
+        name: имя переменной.
+        default: значение по умолчанию.
+
+    Returns:
+        Целое 1–99; при пустом, нечисловом или вне диапазона — default.
+    """
+    raw = env.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return value if 1 <= value <= 99 else default
+
+
+_TRUE_TEXTS = frozenset({"1", "true", "yes", "on"})
+_FALSE_TEXTS = frozenset({"0", "false", "no", "off"})
+
+
+def _bool(env: Mapping[str, str], name: str, default: bool) -> bool:
+    """Возвращает логическое значение переменной или значение по умолчанию.
+
+    Args:
+        env: источник переменных окружения.
+        name: имя переменной.
+        default: значение по умолчанию.
+
+    Returns:
+        ``True``/``False`` для признанных текстов; иначе — default.
+    """
+    raw = env.get(name, "").strip().lower()
+    if raw in _TRUE_TEXTS:
+        return True
+    if raw in _FALSE_TEXTS:
+        return False
+    return default
+
+
 def _frozen_user_root() -> Path | None:
     """Return the writable per-user root used by a frozen Windows build.
 
@@ -232,6 +307,10 @@ class Settings:
         busy_timeout_ms: ``busy_timeout`` писателя, мс; ≥ 0.
         shutdown_timeout_ms: таймаут drain при остановке, мс; > 0.
         data_dir: каталог БД и ``app.lock``; непустой.
+        detection_mode: режим детектирования — ``rule_based``/``ml_only``/``hybrid``.
+        ml_enabled: разрешено ли загружать ML-модель при сборке контейнера.
+        ml_model_path: путь к файлу ML-модели (joblib).
+        ml_threshold_percent: порог вероятности атаки ML-модели, 1–99.
     """
 
     app_name: str
@@ -255,6 +334,10 @@ class Settings:
     busy_timeout_ms: int = DEFAULT_BUSY_TIMEOUT_MS
     shutdown_timeout_ms: int = DEFAULT_SHUTDOWN_TIMEOUT_MS
     data_dir: str = DEFAULT_DATA_DIR
+    detection_mode: str = DEFAULT_DETECTION_MODE
+    ml_enabled: bool = True
+    ml_model_path: str = DEFAULT_ML_MODEL_PATH
+    ml_threshold_percent: int = DEFAULT_ML_THRESHOLD_PERCENT
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
@@ -334,6 +417,12 @@ class Settings:
                 DEFAULT_SHUTDOWN_TIMEOUT_MS,
             ),
             data_dir=_text(source, _ENV_DATA_DIR, default_data_dir),
+            detection_mode=_detection_mode(source),
+            ml_enabled=_bool(source, _ENV_ML_ENABLED, True),
+            ml_model_path=_text(source, _ENV_ML_MODEL_PATH, DEFAULT_ML_MODEL_PATH),
+            ml_threshold_percent=_percent(
+                source, _ENV_ML_THRESHOLD_PERCENT, DEFAULT_ML_THRESHOLD_PERCENT
+            ),
         )
 
     def pipeline_config(self) -> PipelineConfig:

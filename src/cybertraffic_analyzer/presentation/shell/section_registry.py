@@ -7,6 +7,9 @@ from typing import Final
 
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
+from cybertraffic_analyzer.application.use_cases.query_ml_model_status import (
+    QueryMlModelStatusUseCase,
+)
 from cybertraffic_analyzer.presentation.components.query_executor import QueryExecutor
 from cybertraffic_analyzer.presentation.controllers.analysis_controller import AnalysisController
 from cybertraffic_analyzer.presentation.controllers.analytics_controller import AnalyticsController
@@ -153,6 +156,7 @@ def build_default_section_registry(
     security_controller: SecurityController | None = None,
     analytics_controller: AnalyticsController | None = None,
     diagnostics_controller: DiagnosticsController | None = None,
+    ml_status_query: QueryMlModelStatusUseCase | None = None,
 ) -> SectionRegistry:
     """Build the stable ten-route registry for the current Presentation root."""
     from cybertraffic_analyzer.presentation.shell.algorithm_laboratory_section import (
@@ -315,6 +319,6 @@ def build_default_section_registry(
         section_id="08",
         title="Лаборатория алгоритмов",
         badge="08",
-        factory=lambda parent: AlgorithmLaboratorySection(controller, parent),
+        factory=lambda parent: AlgorithmLaboratorySection(controller, parent, ml_status_query),
     )
     return SectionRegistry((*descriptors[:8], laboratory, descriptors[8]))
