@@ -14,7 +14,7 @@ import sys
 import time
 import uuid
 from _thread import LockType
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from threading import Lock, RLock, get_ident
@@ -24,6 +24,7 @@ from cybertraffic_analyzer.application.detection.engine import DetectionEngine
 from cybertraffic_analyzer.application.detection.registry import (
     DEFAULT_RULE_DESCRIPTORS,
     DetectionRuleRegistry,
+    RuleDescriptor,
 )
 from cybertraffic_analyzer.application.dto.analysis_dto import ExportFormat
 from cybertraffic_analyzer.application.dto.capture_dto import (
@@ -232,6 +233,35 @@ class _QueryDetectionRuleRepository:
         """Load configurations from a short-lived read-only scope."""
         with self._factory.query_repositories() as scope:
             return scope.rules.load_all()
+
+
+class _KnownRulesOnlyRepository:
+    """Показывает реестру только правила, известные текущему режиму работы.
+
+    Строка правила может остаться в базе после переключения режима
+    (например ``ML_RF`` после перехода hybrid → rule_based). Реестр считает
+    сохранённый идентификатор без descriptor ошибкой конфигурации, поэтому
+    bootstrap фильтрует чужие строки, а запись прозрачно передаёт адаптеру.
+    """
+
+    def __init__(
+        self,
+        inner: DetectionRuleRepositoryPort,
+        descriptors: Sequence[RuleDescriptor],
+    ) -> None:
+        """Сохраняет оборачиваемый репозиторий и известные текущему режиму id."""
+        self._inner = inner
+        self._known_rule_ids = frozenset(descriptor.rule_id for descriptor in descriptors)
+
+    def load_all(self) -> tuple[RuleConfig, ...]:
+        """Возвращает сохранённые конфигурации, отфильтрованные по известным id."""
+        return tuple(
+            config for config in self._inner.load_all() if config.rule_id in self._known_rule_ids
+        )
+
+    def save(self, config: RuleConfig) -> None:
+        """Передаёт сохранение оборачиваемому репозиторию без изменений."""
+        self._inner.save(config)
 
 
 @dataclass(frozen=True, slots=True)
@@ -890,7 +920,11 @@ def _build_detection(
     rule_repository: DetectionRuleRepositoryPort,
     logger: AnalysisLogger,
 ) -> tuple[
-    DetectionRuleRegistry, DetectionEngineFactory, DetectionWindowFactory, MlModelStatusPort
+    DetectionRuleRegistry,
+    DetectionEngineFactory,
+    DetectionWindowFactory,
+    MlModelStatusPort,
+    tuple[RuleConfig, ...],
 ]:
     """Собирает реестр правил и фабрики Detection Engine по настройкам.
 
@@ -899,14 +933,20 @@ def _build_detection(
     Random Forest-модели; если модель не загрузилась, ``ml_only`` печатает
     предупреждение и продолжается на правилах (приложение не падает).
 
+    Репозиторий правил оборачивается фильтром по идентификаторам descriptor
+    текущего режима: строка ``ML_RF`` может остаться в базе после переключения
+    режима, а реестр считает неизвестный сохранённый идентификатор ошибкой.
+
     Args:
         settings: настройки текущего запуска (режим, путь модели, порог).
         rule_repository: репозиторий сохранённых конфигураций правил.
         logger: адаптер журналирования для предупреждений о модели.
 
     Returns:
-        Реестр правил, фабрики Engine и окон правил для конвейера захвата и
-        адаптер статуса ML-модели для панели «Лаборатории алгоритмов».
+        Реестр правил, фабрики Engine и окон правил для конвейера захвата,
+        адаптер статуса ML-модели для панели «Лаборатории алгоритмов» и
+        конфигурации правил по умолчанию — их bootstrap дозаписывает в базу,
+        чтобы внешний ключ ``SECURITY_EVENT.rule_id`` выполнялся.
     """
     from cybertraffic_analyzer.infrastructure.detection.ml_rule import (
         ML_RF_RULE_ID,
@@ -941,7 +981,8 @@ def _build_detection(
             evaluator = build_ml_rf_evaluator(detector, settings.ml_threshold_percent)
             descriptors = (*descriptors, ml_rf_descriptor(settings.ml_threshold_percent, evaluator))
 
-    registry = DetectionRuleRegistry(rule_repository, descriptors)
+    scoped_repository = _KnownRulesOnlyRepository(rule_repository, descriptors)
+    registry = DetectionRuleRegistry(scoped_repository, descriptors)
     rules = registry.load()
     if mode == DETECTION_MODE_ML_ONLY:
         rules = _disable_rules_except(rules, ML_RF_RULE_ID)
@@ -953,7 +994,8 @@ def _build_detection(
         threshold_percent=settings.ml_threshold_percent,
         model_loaded=detector is not None,
     )
-    return registry, factory.engine_factory, factory.window_factory, ml_status
+    seed_configs = tuple(descriptor.default_config for descriptor in descriptors)
+    return registry, factory.engine_factory, factory.window_factory, ml_status, seed_configs
 
 
 def build_container(
@@ -1029,7 +1071,18 @@ def build_container(
             built_engine_factory,
             built_window_factory,
             built_ml_status,
+            detection_seed_configs,
         ) = _build_detection(settings, detection_rule_repository, resolved_logger)
+        # SECURITY_EVENT.rule_id связан внешним ключом с DETECTION_RULE, поэтому
+        # строки правил должны появиться в базе до первого события. Дозапись
+        # идемпотентна: существующие строки (возможно, изменённые пользователем)
+        # не перезаписываются.
+        with persistence_factory.writer_repositories() as rule_scope:
+            existing_rule_ids = {config.rule_id for config in rule_scope.rules.load_all()}
+            for seed_config in detection_seed_configs:
+                if seed_config.rule_id not in existing_rule_ids:
+                    rule_scope.rules.save(seed_config)
+            rule_scope.commit()
         query_capture_sessions = QueryCaptureSessionsUseCase(query_repository_factory)
         query_analytics = QueryAnalyticsUseCase(query_repository_factory)
         query_flows = QueryFlowsUseCase(query_repository_factory)

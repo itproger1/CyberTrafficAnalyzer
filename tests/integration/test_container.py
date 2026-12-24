@@ -167,6 +167,16 @@ def test_database_uses_settings_and_opens_before_persistence_factory(monkeypatch
             # поэтому заглушка обязана поддерживать порт фабрики запросов.
             yield SimpleNamespace(rules=SimpleNamespace(load_all=lambda: ()))
 
+        @contextmanager
+        def writer_repositories(self):
+            # Сборка контейнера дозаполняет DETECTION_RULE (внешний ключ
+            # SECURITY_EVENT.rule_id), поэтому заглушка поддерживает и scope
+            # писателя: чтение, сохранение и коммит без реального хранилища.
+            yield SimpleNamespace(
+                rules=SimpleNamespace(load_all=lambda: (), save=lambda config: None),
+                commit=lambda: None,
+            )
+
     monkeypatch.setattr(container_module, "SqlitePersistenceFactory", RecordingFactory)
     data_dir = tmp_path / "configured-data"
     container = build_container(

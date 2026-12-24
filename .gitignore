@@ -37,6 +37,9 @@ data/*.db-*
 data/app.lock
 data/validation/
 
+# Внешние обучающие датасеты (CIC-IDS2017 и т.п.) — не коммитятся.
+data/datasets/
+
 # Windows distribution output
 release/
 packaging/build/

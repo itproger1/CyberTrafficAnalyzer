@@ -91,20 +91,28 @@ class MLAttackDetector:
     выражается отсутствием самого адаптера, а не его «пустым» состоянием.
     """
 
-    def __init__(self, model: _ProbabilisticModel, metadata: dict[str, Any]) -> None:
+    def __init__(
+        self,
+        model: _ProbabilisticModel,
+        metadata: dict[str, Any],
+        logger: AnalysisLogger | None = None,
+    ) -> None:
         """Инициализирует адаптер уже загруженной моделью и metadata.
 
         Args:
             model: загруженный классификатор с ``predict_proba``.
             metadata: содержимое парного JSON-описания обучения.
+            logger: журнал инструментирования инференса; ``None`` — без журнала.
         """
         self._model = model
         self._metadata = dict(metadata)
+        self._logger = logger
         self._n_features = int(model.n_features_in_)
         classes = tuple(int(value) for value in model.classes_)
         self._classes = classes
         self._attack_index = classes.index(1) if 1 in classes else len(classes) - 1
         self._last_inference_us = 0
+        self._inference_count = 0
 
     @classmethod
     def try_load(
@@ -138,7 +146,7 @@ class MLAttackDetector:
             if declared is not None and int(declared) != int(raw.n_features_in_):
                 msg = f"Metadata заявляет {declared} признаков, модель ожидает {raw.n_features_in_}"
                 raise ValueError(msg)
-            detector = cls(raw, metadata)
+            detector = cls(raw, metadata, logger)
         except Exception as error:
             if logger is not None:
                 logger.warning(
@@ -182,6 +190,29 @@ class MLAttackDetector:
         """Длительность последнего предсказания, мкс (0 до первого вызова)."""
         return self._last_inference_us
 
+    @property
+    def inference_count(self) -> int:
+        """Число выполненных предсказаний (0 до первого вызова).
+
+        Инструментация: счётчик доказывает, что инференс реально запускается
+        внутри конвейера детектирования, а не только загрузка модели.
+        """
+        return self._inference_count
+
+    def _record_inference(self, samples: int) -> None:
+        """Учитывает выполненный инференс и один раз пишет это в журнал.
+
+        Args:
+            samples: число векторов в выполненном предсказании.
+        """
+        self._inference_count += samples
+        if self._inference_count == samples and self._logger is not None:
+            self._logger.info(
+                "ML-инференс выполнен впервые",
+                version=self.model_version,
+                samples=samples,
+            )
+
     def probability(self, features: tuple[float, ...]) -> float:
         """Вероятность класса «атака» для одного вектора признаков.
 
@@ -200,6 +231,7 @@ class MLAttackDetector:
         started = time.perf_counter_ns()
         probabilities = self._model.predict_proba([list(features)])[0]
         self._last_inference_us = (time.perf_counter_ns() - started) // _MICROSECONDS_IN_SECOND
+        self._record_inference(1)
         return float(probabilities[self._attack_index])
 
     def predict(self, features: tuple[float, ...]) -> int:
@@ -235,6 +267,7 @@ class MLAttackDetector:
         started = time.perf_counter_ns()
         probabilities = self._model.predict_proba([list(vector) for vector in vectors])
         self._last_inference_us = (time.perf_counter_ns() - started) // _MICROSECONDS_IN_SECOND
+        self._record_inference(len(vectors))
         return tuple(
             self._classes[max(range(len(row)), key=lambda index: row[index])]
             for row in probabilities

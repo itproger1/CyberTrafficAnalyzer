@@ -13,6 +13,7 @@ import pytest
 from PySide6.QtWidgets import QApplication
 
 from cybertraffic_analyzer.bootstrap.container import AppContainer, build_container
+from cybertraffic_analyzer.domain.security.entities.detection import RuleConfig
 from cybertraffic_analyzer.infrastructure.detection.ml_rule import ML_RF_RULE_ID
 from cybertraffic_analyzer.presentation.shell.algorithm_laboratory_section import (
     AlgorithmLaboratorySection,
@@ -179,3 +180,83 @@ def test_laboratory_page_exposes_ml_tab_after_ml_composition(
         assert len(page.views) == 6
     finally:
         assert container.shutdown().successful
+
+
+def _stored_rule_ids(container: AppContainer) -> set[str]:
+    """Читает идентификаторы правил напрямую из DETECTION_RULE."""
+    connection = container.database.open_read_only()
+    try:
+        rows = connection.execute('SELECT "rule_id" FROM "DETECTION_RULE"').fetchall()
+    finally:
+        connection.close()
+    return {str(row[0]) for row in rows}
+
+
+def test_build_container_seeds_detection_rule_rows(tmp_path: Path) -> None:
+    """Сборка контейнера заполняет DETECTION_RULE — иначе внешние ключи событий падают."""
+    container = _build(
+        tmp_path,
+        CTA_ML_ENABLED="1",
+        CTA_DETECTION_MODE="hybrid",
+        CTA_ML_MODEL_PATH=str(REAL_MODEL),
+    )
+    try:
+        stored = _stored_rule_ids(container)
+        assert len(stored) == 6
+        assert ML_RF_RULE_ID in stored
+    finally:
+        assert container.shutdown().successful
+
+
+def test_repeat_build_keeps_user_rule_edits(tmp_path: Path) -> None:
+    """Повторная сборка не перезаписывает изменённую конфигурацию правила."""
+    container = _build(tmp_path)
+    try:
+        custom = RuleConfig(
+            rule_id="port_scan",
+            enabled=False,
+            window_ms=123,
+            threshold=456,
+            cooldown_ms=789,
+            params={"custom": "preserved"},
+        )
+        with container.persistence_factory.writer_repositories() as scope:
+            scope.rules.save(custom)
+            scope.commit()
+    finally:
+        assert container.shutdown().successful
+
+    rebuilt = _build(tmp_path)
+    try:
+        port_scan = {rule.rule_id: rule for rule in rebuilt.query_detection_rules.execute()}[
+            "port_scan"
+        ]
+        assert port_scan.config == custom
+    finally:
+        assert rebuilt.shutdown().successful
+
+
+def test_mode_switch_with_stale_ml_rule_row_keeps_rules_page_working(
+    tmp_path: Path,
+) -> None:
+    """После hybrid→отключение ML страница правил не падает на неизвестной строке ML_RF."""
+    hybrid = _build(
+        tmp_path,
+        CTA_ML_ENABLED="1",
+        CTA_DETECTION_MODE="hybrid",
+        CTA_ML_MODEL_PATH=str(REAL_MODEL),
+    )
+    try:
+        assert ML_RF_RULE_ID in _stored_rule_ids(hybrid)
+    finally:
+        assert hybrid.shutdown().successful
+
+    later = _build(tmp_path, CTA_ML_ENABLED="0")
+    try:
+        rules = later.query_detection_rules.execute()
+        assert len(rules) == 5
+        assert ML_RF_RULE_ID not in {rule.rule_id for rule in rules}
+        # Строка остаётся в базе (история событий), но реестру её не показывают.
+        assert ML_RF_RULE_ID in _stored_rule_ids(later)
+    finally:
+        assert later.shutdown().successful
