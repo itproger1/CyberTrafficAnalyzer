@@ -88,6 +88,7 @@ class ShellWindow(QMainWindow):
         self._build_pages()
         self._connect_operational_status()
         self._build_layout()
+        self._topbar.refresh_requested.connect(self.refresh)
         self._navigation.section_changed.connect(self._section_changed)
         self._navigation.select(self._registry.section_ids[0])
         if shutdown_coordinator is not None:
@@ -108,6 +109,9 @@ class ShellWindow(QMainWindow):
                 layout.addWidget(status)
             self._pages[descriptor.section_id] = page
             self._stack.addWidget(page)
+            data_updated = getattr(page, "data_updated", None)
+            if data_updated is not None:
+                data_updated.connect(self._refresh_visible_page)
 
     def _build_layout(self) -> None:
         """Build the sidebar, topbar and scrollable page container."""
@@ -186,7 +190,11 @@ class ShellWindow(QMainWindow):
         self._navigation.select(section_id)
 
     def refresh(self) -> None:
-        """Update the currently visible page when it supports refreshing."""
+        """Refresh data for the currently visible page without blocking Qt."""
+        self._refresh_data_page(self._pages[self.current_section])
+
+    def _refresh_visible_page(self) -> None:
+        """Refresh the visible page after another page committed new data."""
         self._refresh_page(self._pages[self.current_section])
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
@@ -243,3 +251,14 @@ class ShellWindow(QMainWindow):
         refresh = getattr(page, "refresh", None)
         if callable(refresh):
             refresh()
+
+    @staticmethod
+    def _refresh_data_page(page: QWidget | None) -> None:
+        """Prefer a forced data refresh while preserving existing page contracts."""
+        if page is None:
+            return
+        refresh_data = getattr(page, "refresh_data", None)
+        if callable(refresh_data):
+            refresh_data()
+            return
+        ShellWindow._refresh_page(page)

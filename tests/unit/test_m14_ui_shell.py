@@ -81,6 +81,18 @@ def test_topbar_exposes_context_and_truthful_unavailable_status(qapp: QApplicati
     assert topbar.pipeline_status == "НЕДОСТУПЕН"
 
 
+def test_topbar_emits_manual_data_refresh_request(qapp: QApplication) -> None:
+    """The visible refresh action emits one explicit request when clicked."""
+    topbar = ShellTopbar("CyberTraffic Analyzer — Network Intelligence & Security Platform")
+    requested: list[bool] = []
+    topbar.refresh_requested.connect(lambda: requested.append(True))
+
+    topbar.refresh_button.click()
+
+    assert topbar.refresh_button.text() == "Обновить данные"
+    assert requested == [True]
+
+
 def test_shell_window_has_professional_dimensions_and_scroll_boundary(qapp: QApplication) -> None:
     """Shell keeps existing pages while exposing responsive chrome boundaries."""
     window = ShellWindow(

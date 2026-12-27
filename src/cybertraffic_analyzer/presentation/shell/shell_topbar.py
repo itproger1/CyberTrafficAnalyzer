@@ -2,15 +2,27 @@
 
 from __future__ import annotations
 
+from PySide6.QtCore import Signal
 from PySide6.QtGui import QResizeEvent
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
 
 from cybertraffic_analyzer.presentation.components.ui_primitives import StatusBadge
+from cybertraffic_analyzer.presentation.i18n import tr
 from cybertraffic_analyzer.presentation.styles.theme import SPACING
 
 
 class ShellTopbar(QFrame):
     """Display product identity, current context and truthful status badges."""
+
+    refresh_requested = Signal()
 
     def __init__(self, title: str, parent: QWidget | None = None) -> None:
         """Create the topbar with explicit unavailable status until a provider exists."""
@@ -56,6 +68,13 @@ class ShellTopbar(QFrame):
         layout.addLayout(context)
         layout.addStretch(1)
 
+        self._refresh_button = QPushButton(tr("refresh_data"), self)
+        self._refresh_button.setObjectName("RefreshDataButton")
+        self._refresh_button.setProperty("buttonRole", "primary")
+        self._refresh_button.setToolTip(tr("refresh_data_hint"))
+        self._refresh_button.clicked.connect(self.refresh_requested.emit)
+        layout.addWidget(self._refresh_button)
+
         self._capture = StatusBadge("ЗАХВАТ", "НЕДОСТУПЕН", "unknown", self)
         self._pipeline = StatusBadge("КОНВЕЙЕР", "НЕДОСТУПЕН", "unknown", self)
         layout.addWidget(self._capture)
@@ -83,6 +102,11 @@ class ShellTopbar(QFrame):
     def pipeline_status(self) -> str:
         """Return the explicit pipeline status shown to the user."""
         return self._pipeline.value
+
+    @property
+    def refresh_button(self) -> QPushButton:
+        """Expose the refresh action for focused Presentation tests."""
+        return self._refresh_button
 
     def set_section(self, title: str) -> None:
         """Update only the route context; status badges remain truthful."""
