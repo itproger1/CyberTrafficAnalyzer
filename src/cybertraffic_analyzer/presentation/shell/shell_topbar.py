@@ -27,6 +27,7 @@ class ShellTopbar(QFrame):
     """Display product identity, current context and truthful status badges."""
 
     refresh_requested = Signal()
+    about_requested = Signal()
 
     def __init__(self, title: str, parent: QWidget | None = None) -> None:
         """Create the topbar with explicit unavailable status until a provider exists."""
@@ -47,6 +48,7 @@ class ShellTopbar(QFrame):
         identity = QVBoxLayout()
         identity.setSpacing(0)
         product_name = title.split(" —", maxsplit=1)[0].strip() or "CYBERTRAFFIC ANALYZER"
+        self._product_name = product_name
         product = QLabel(product_name.upper(), self)
         product.setObjectName("TopbarProduct")
         identity.addWidget(product)
@@ -86,6 +88,14 @@ class ShellTopbar(QFrame):
         self._refresh_button.clicked.connect(self._refresh_clicked)
         layout.addWidget(self._refresh_button)
 
+        self._about_button = QPushButton(tr("about"), self)
+        self._about_button.setObjectName("ShellAboutButton")
+        self._about_button.setProperty("buttonRole", "ghost")
+        self._about_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._about_button.setToolTip(tr("about_hint"))
+        self._about_button.clicked.connect(self._about_clicked)
+        layout.addWidget(self._about_button)
+
         self._refresh_feedback = QTimer(self)
         self._refresh_feedback.setSingleShot(True)
         self._refresh_feedback.setInterval(REFRESH_FEEDBACK_MS)
@@ -100,6 +110,20 @@ class ShellTopbar(QFrame):
     def refresh_button(self) -> QPushButton:
         """Expose the refresh control for presentation tests."""
         return self._refresh_button
+
+    @property
+    def about_button(self) -> QPushButton:
+        """Expose the About control for presentation tests."""
+        return self._about_button
+
+    @property
+    def product_name(self) -> str:
+        """Return the displayed product identity used by the About dialog."""
+        return self._product_name
+
+    def _about_clicked(self) -> None:
+        """Request the About dialog; the window owns the modal presentation."""
+        self.about_requested.emit()
 
     def _refresh_clicked(self) -> None:
         """Ignore re-entry while busy and emit one refresh request per accepted click."""

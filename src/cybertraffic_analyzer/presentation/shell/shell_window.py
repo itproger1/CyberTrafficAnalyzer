@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMessageBox,
     QScrollArea,
     QSizePolicy,
     QStackedWidget,
@@ -17,7 +18,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from cybertraffic_analyzer.presentation.i18n import tr
+from cybertraffic_analyzer import __version__
+from cybertraffic_analyzer.presentation.i18n import about_text, tr
 from cybertraffic_analyzer.presentation.shell.section_registry import SectionRegistry
 from cybertraffic_analyzer.presentation.shell.shell_sidebar import ShellSidebar
 from cybertraffic_analyzer.presentation.shell.shell_topbar import ShellTopbar
@@ -69,6 +71,7 @@ class ShellWindow(QMainWindow):
         self._navigation = ShellSidebar(self._registry, self)
         self._topbar = ShellTopbar(title, self)
         self._topbar.refresh_requested.connect(self.refresh)
+        self._topbar.about_requested.connect(self._show_about)
         self._stack = QStackedWidget(self)
         self._stack.setObjectName("ShellPageStack")
         self._stack.setMinimumWidth(0)
@@ -189,6 +192,10 @@ class ShellWindow(QMainWindow):
     def refresh(self) -> None:
         """Update the currently visible page when it supports refreshing."""
         self._refresh_page(self._pages[self.current_section])
+
+    def _show_about(self) -> None:
+        """Show the About dialog built by the pure Presentation helper."""
+        QMessageBox.about(self, tr("about"), about_text(self._topbar.product_name, __version__))
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
         """Keep Qt alive until Bootstrap confirms asynchronous resource shutdown."""
