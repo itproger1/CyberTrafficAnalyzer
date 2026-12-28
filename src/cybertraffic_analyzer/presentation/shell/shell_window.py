@@ -68,6 +68,7 @@ class ShellWindow(QMainWindow):
 
         self._navigation = ShellSidebar(self._registry, self)
         self._topbar = ShellTopbar(title, self)
+        self._topbar.refresh_requested.connect(self.refresh)
         self._stack = QStackedWidget(self)
         self._stack.setObjectName("ShellPageStack")
         self._stack.setMinimumWidth(0)

@@ -2,15 +2,31 @@
 
 from __future__ import annotations
 
+from typing import Final
+
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QResizeEvent
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
 
 from cybertraffic_analyzer.presentation.components.ui_primitives import StatusBadge
+from cybertraffic_analyzer.presentation.i18n import tr
 from cybertraffic_analyzer.presentation.styles.theme import SPACING
+
+REFRESH_FEEDBACK_MS: Final[int] = 450
 
 
 class ShellTopbar(QFrame):
     """Display product identity, current context and truthful status badges."""
+
+    refresh_requested = Signal()
 
     def __init__(self, title: str, parent: QWidget | None = None) -> None:
         """Create the topbar with explicit unavailable status until a provider exists."""
@@ -60,6 +76,53 @@ class ShellTopbar(QFrame):
         self._pipeline = StatusBadge("КОНВЕЙЕР", "НЕДОСТУПЕН", "unknown", self)
         layout.addWidget(self._capture)
         layout.addWidget(self._pipeline)
+
+        self._refreshing = False
+        self._refresh_button = QPushButton(tr("refresh"), self)
+        self._refresh_button.setObjectName("ShellRefreshButton")
+        self._refresh_button.setProperty("buttonRole", "secondary")
+        self._refresh_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._refresh_button.setToolTip(tr("refresh_hint"))
+        self._refresh_button.clicked.connect(self._refresh_clicked)
+        layout.addWidget(self._refresh_button)
+
+        self._refresh_feedback = QTimer(self)
+        self._refresh_feedback.setSingleShot(True)
+        self._refresh_feedback.setInterval(REFRESH_FEEDBACK_MS)
+        self._refresh_feedback.timeout.connect(self._end_refresh_feedback)
+
+    @property
+    def refreshing(self) -> bool:
+        """Report whether a refresh request is currently in the visual feedback window."""
+        return self._refreshing
+
+    @property
+    def refresh_button(self) -> QPushButton:
+        """Expose the refresh control for presentation tests."""
+        return self._refresh_button
+
+    def _refresh_clicked(self) -> None:
+        """Ignore re-entry while busy and emit one refresh request per accepted click."""
+        if self._refreshing:
+            return
+        self._set_refreshing(True)
+        self._refresh_feedback.start()
+        self.refresh_requested.emit()
+
+    def _end_refresh_feedback(self) -> None:
+        """Release the busy state once the feedback window elapses."""
+        self._set_refreshing(False)
+
+    def _set_refreshing(self, busy: bool) -> None:
+        """Show accepted-refresh feedback without claiming that data was persisted.
+
+        Страницы владеют собственными координаторами обновления и не публикуют сигнал
+        завершения, поэтому занятость ограничена константным окном обратной связи:
+        текст сообщает о принятом запросе, а не о подтверждённых данных.
+        """
+        self._refreshing = busy
+        self._refresh_button.setEnabled(not busy)
+        self._refresh_button.setText(tr("refreshing") if busy else tr("refresh"))
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
         """Keep status context visible when the workspace reaches compact width."""
