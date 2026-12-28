@@ -108,6 +108,7 @@ class SecurityCenterPage(QWidget):
             ),
             self._map_incident,
             self,
+            severity_column=3,
         )
         self._table = QTableView(self)
         self._table.setObjectName("SecurityIncidentsTable")

@@ -132,6 +132,7 @@ class AnalyticsPage(QWidget):
             tr("events_by_severity"),
             (tr("severity"), tr("events")),
             cast(_Mapper, self._map_severity),
+            severity_column=0,
         )
         self._add_table(
             layout,
@@ -146,6 +147,7 @@ class AnalyticsPage(QWidget):
             tr("incidents_by_severity"),
             (tr("severity"), tr("incidents")),
             cast(_Mapper, self._map_incident),
+            severity_column=0,
         )
         self._add_table(
             layout,
@@ -173,11 +175,15 @@ class AnalyticsPage(QWidget):
         title: str,
         headers: tuple[str, ...],
         mapper: _Mapper,
+        *,
+        severity_column: int | None = None,
     ) -> None:
         """Add one immutable bounded table to the analytics page."""
         table = QTableView(self)
         configure_table_view(table)
-        model: PagedTableModel[object] = PagedTableModel(headers, mapper, self)
+        model: PagedTableModel[object] = PagedTableModel(
+            headers, mapper, self, severity_column=severity_column
+        )
         table.setModel(model)
         self._models[key] = model
         panel = Panel(title, self)

@@ -77,6 +77,7 @@ class SettingsPage(QWidget):
             ("Правило", "Название", "Уровень", "Включено", "Окно", "Порог", "Пауза", "Параметры"),
             self._map_rule,
             self,
+            severity_column=2,
         )
         rules.setModel(self._rules_model)
 

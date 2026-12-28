@@ -6,6 +6,10 @@ from collections.abc import Callable
 from typing import Generic, TypeVar
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPersistentModelIndex, Qt
+from PySide6.QtGui import QColor
+
+from cybertraffic_analyzer.presentation.i18n import severity_machine_value
+from cybertraffic_analyzer.presentation.styles.theme import severity_color
 
 _RowT = TypeVar("_RowT")
 
@@ -18,13 +22,26 @@ class PagedTableModel(QAbstractTableModel, Generic[_RowT]):
         headers: tuple[str, ...],
         row_mapper: Callable[[_RowT], tuple[object, ...]],
         parent: object | None = None,
+        *,
+        severity_column: int | None = None,
     ) -> None:
-        """Create a model with a fixed header and presentation mapper."""
+        """Create a model with a fixed header and presentation mapper.
+
+        Args:
+            headers: Horizontal header captions.
+            row_mapper: Maps a source row onto an immutable presentation tuple.
+            parent: Optional Qt parent.
+            severity_column: Index of the column holding a severity caption; when
+                set, that column is painted with the palette severity color.
+        """
         super().__init__(parent)  # type: ignore[arg-type]
         if not isinstance(headers, tuple):
             raise TypeError("Заголовки таблицы обязаны быть кортежем")
+        if severity_column is not None and not 0 <= severity_column < len(headers):
+            raise ValueError("Столбец тяжести выходит за границы заголовков таблицы")
         self._headers = headers
         self._row_mapper = row_mapper
+        self._severity_column = severity_column
         self._rows: tuple[tuple[object, ...], ...] = ()
 
     def set_rows(self, rows: tuple[_RowT, ...]) -> None:
@@ -67,12 +84,26 @@ class PagedTableModel(QAbstractTableModel, Generic[_RowT]):
         role: int = Qt.ItemDataRole.DisplayRole,
     ) -> object:
         """Return a display value without exposing mutable source data."""
-        if not index.isValid() or role != Qt.ItemDataRole.DisplayRole:
+        if not index.isValid():
             return None
         if index.row() >= len(self._rows) or index.column() >= len(self._headers):
             return None
+        if role == Qt.ItemDataRole.ForegroundRole:
+            return self._severity_foreground(index.row(), index.column())
+        if role != Qt.ItemDataRole.DisplayRole:
+            return None
         value = self._rows[index.row()][index.column()]
         return "" if value is None else str(value)
+
+    def _severity_foreground(self, row: int, column: int) -> QColor | None:
+        """Return the palette color of the severity caption, if this cell has one."""
+        if self._severity_column is None or column != self._severity_column:
+            return None
+        machine = severity_machine_value(str(self._rows[row][column]))
+        if machine is None:
+            return None
+        palette_color = severity_color(machine)
+        return None if palette_color is None else QColor(palette_color)
 
     def headerData(  # noqa: N802
         self,

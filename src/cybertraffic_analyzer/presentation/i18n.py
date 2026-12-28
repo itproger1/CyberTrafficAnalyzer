@@ -276,6 +276,7 @@ ENUM_RU: dict[str, str] = {
     "new": "Новое",
     "acknowledged": "Подтверждено",
     "closed": "Закрыто",
+    "info": "Информационный",
     "low": "Низкий",
     "medium": "Средний",
     "high": "Высокий",
@@ -322,6 +323,35 @@ ENUM_RU: dict[str, str] = {
     "pcap": "PCAP",
     "pcapng": "PCAPNG",
 }
+
+#: Шкала уровней тяжести в порядке возрастания опасности.
+SEVERITY_ORDER: tuple[str, ...] = ("info", "low", "medium", "high", "critical")
+
+#: Обратный словарь шкалы тяжести: русская подпись -> машинное значение.
+#: Выведен из :data:`ENUM_RU`, чтобы подписи не существовали в двух местах.
+SEVERITY_RU: dict[str, str] = {ENUM_RU[name]: name for name in SEVERITY_ORDER}
+
+
+_SEVERITY_MACHINE: frozenset[str] = frozenset(SEVERITY_ORDER)
+
+
+def severity_machine_value(label: str) -> str | None:
+    """Возвращает машинное значение тяжести по подписи из таблицы.
+
+    Args:
+        label: Текст ячейки — русская подпись (:func:`display_enum`) либо
+            машинное значение, которое часть таблиц показывает без перевода.
+
+    Returns:
+        Машинное значение уровня (``info``, ``low``, ...) либо ``None``, если
+            подпись уровнем тяжести не является.
+    """
+    cleaned = label.strip()
+    mapped = SEVERITY_RU.get(cleaned)
+    if mapped is not None:
+        return mapped
+    lowered = cleaned.lower()
+    return lowered if lowered in _SEVERITY_MACHINE else None
 
 
 def tr(key: str, **values: Any) -> str:
