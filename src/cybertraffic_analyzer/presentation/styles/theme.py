@@ -608,6 +608,65 @@ def _surface_rules() -> list[str]:
             },
         ),
         _rule(
+            "QFrame[cardKind='incident-summary']",
+            {
+                "background-color": color("surface"),
+                "border": f"1px solid {color('border_strong')}",
+                "border-radius": radius("md"),
+            },
+        ),
+        _rule(
+            "QFrame[cardKind='incident-summary'] QLabel#IncidentSummary",
+            {
+                "color": color("text"),
+                "font-size": font_size("size_md"),
+                "font-weight": str(FONTS["weight_medium"]),
+                "background": "transparent",
+            },
+        ),
+        _rule(
+            "QFrame[cardKind='incident-summary'] QLabel#IncidentTime",
+            {
+                "color": color("text_muted"),
+                "font-size": font_size("size_sm"),
+                "background": "transparent",
+            },
+        ),
+        _rule(
+            "QFrame[cardKind='investigation-fact']",
+            {
+                "background-color": color("surface_alt"),
+                "border": f"1px solid {color('border')}",
+                "border-radius": radius("md"),
+            },
+        ),
+        _rule(
+            "QLabel#InvestigationFactLabel",
+            {
+                "color": color("text_muted"),
+                "font-size": font_size("size_xs"),
+                "background": "transparent",
+            },
+        ),
+        _rule(
+            "QLabel#InvestigationFactValue",
+            {
+                "color": color("text"),
+                "font-family": str(FONTS["family_mono"]),
+                "font-size": font_size("size_sm"),
+                "font-weight": str(FONTS["weight_medium"]),
+                "background": "transparent",
+            },
+        ),
+        _rule(
+            "QFrame[cardKind='investigation-details']",
+            {
+                "background-color": color("surface_alt"),
+                "border": f"1px solid {color('border')}",
+                "border-radius": radius("md"),
+            },
+        ),
+        _rule(
             "QFrame[cardKind='nav']:hover",
             {"background-color": color("hover"), "border-radius": radius("md")},
         ),

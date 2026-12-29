@@ -38,3 +38,28 @@ def test_investigation_connects_ioc_to_mac_and_ad_identity(tmp_path: Path) -> No
     assert report.infected_macs == ("02:00:00:00:00:25",)
     assert report.hostnames == ("CLIENT-07",)
     assert report.user_accounts == ("alice",)
+    assert report.hostname == "CLIENT-07"
+    assert report.username == "alice"
+    assert report.related_domains == ()
+
+
+def test_identity_filter_rejects_domain_controller_and_machine_accounts() -> None:
+    """Only the client host and a human account survive identity normalization."""
+    hostnames: set[str] = set()
+    users: set[str] = set()
+
+    PcapInvestigator._add_hostname("DESKTOP-5OMVI3L.theluckyturkey.com", hostnames)
+    PcapInvestigator._add_hostname("LUCKYTURKEY-DC.theluckyturkey.com", hostnames)
+    PcapInvestigator._add_hostname("_ldap._tcp.dc._msdcs.theluckyturkey.com", hostnames)
+    PcapInvestigator._add_username("DESKTOP-5OMVI3L$", users, hostnames)
+    PcapInvestigator._add_username("wns", users, hostnames)
+
+    assert hostnames == {"DESKTOP-5OMVI3L"}
+    assert users == {"wns"}
+
+
+def test_investigation_allows_an_ip_only_indicator() -> None:
+    """Leaving the optional port blank searches every transport port for the IOC."""
+    query = AttackInvestigationQuery(target_port=None)
+
+    assert query.target_port is None

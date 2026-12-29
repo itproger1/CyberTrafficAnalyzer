@@ -11,7 +11,7 @@ class AttackInvestigationQuery:
     """Immutable search parameters for a known malicious connection."""
 
     target_ip: str = "93.152.209.36"
-    target_port: int = 443
+    target_port: int | None = 443
     internal_network: str = "10.11.10.0/24"
     excluded_ips: tuple[str, ...] = ("10.11.10.1", "10.11.10.10")
     domain_controller_ip: str | None = "10.11.10.10"
@@ -24,7 +24,7 @@ class AttackInvestigationQuery:
             ipaddress.ip_address(address)
         if self.domain_controller_ip is not None:
             ipaddress.ip_address(self.domain_controller_ip)
-        if not 1 <= self.target_port <= 65535:
+        if self.target_port is not None and not 1 <= self.target_port <= 65535:
             raise ValueError("Порт цели должен быть в диапазоне 1–65535")
 
 
@@ -33,7 +33,7 @@ class AttackInvestigationReport:
     """Evidence collected from the original capture file."""
 
     target_ip: str
-    target_port: int
+    target_port: int | None
     target_flow_found: bool
     target_packet_count: int
     first_packet_us: int | None
@@ -45,3 +45,6 @@ class AttackInvestigationReport:
     packets_scanned: int
     parser_status: str
     notes: tuple[str, ...] = ()
+    hostname: str | None = None
+    username: str | None = None
+    related_domains: tuple[str, ...] = ()

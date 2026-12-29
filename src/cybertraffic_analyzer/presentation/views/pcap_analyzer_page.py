@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
 
-from PySide6.QtCore import QTimer, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
+    QApplication,
     QFileDialog,
+    QFrame,
     QGridLayout,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
     QProgressBar,
     QPushButton,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -33,11 +36,19 @@ from cybertraffic_analyzer.application.pipeline.pipeline_errors import (
     ShutdownReport,
 )
 from cybertraffic_analyzer.presentation.components.page_state import PageState, PageStatus
-from cybertraffic_analyzer.presentation.components.ui_primitives import PageHeader, Panel
+from cybertraffic_analyzer.presentation.components.ui_primitives import (
+    PageHeader,
+    Panel,
+    StatusBadge,
+)
 from cybertraffic_analyzer.presentation.controllers.capture_controller import (
     CaptureController,
     CaptureOutcome,
     PcapResultsSummary,
+)
+from cybertraffic_analyzer.presentation.formatting import (
+    format_count,
+    format_timestamp_utc_us,
 )
 from cybertraffic_analyzer.presentation.i18n import display_enum, tr
 
@@ -59,9 +70,11 @@ class PcapAnalyzerPage(QWidget):
         self._results_requested: str | None = None
         self._investigation_requested: str | None = None
         self._persisted_event_rule_ids: tuple[str, ...] = ()
+        self._persisted_events_count = 0
         self._last_snapshot: PcapImportSnapshot | None = None
         self._labels: dict[str, QLabel] = {}
         self._investigation_labels: dict[str, QLabel] = {}
+        self._fact_values: dict[str, QLabel] = {}
 
         self._status = QLabel(tr("pcap_ready"), self)
         self._status.setObjectName("MutedText")
@@ -147,44 +160,126 @@ class PcapAnalyzerPage(QWidget):
         routes_panel.content_layout.addLayout(routes)
         layout.addWidget(routes_panel)
 
-        investigation = QGridLayout()
         self._target_ip = QLineEdit("93.152.209.36", self)
+        self._target_ip.setMinimumWidth(150)
         self._target_port = QLineEdit("443", self)
+        self._target_port.setMaximumWidth(76)
         self._internal_network = QLineEdit("10.11.10.0/24", self)
-        investigation.addWidget(QLabel("Внешний IP", self), 0, 0)
-        investigation.addWidget(self._target_ip, 0, 1)
-        investigation.addWidget(QLabel("Порт", self), 0, 2)
-        investigation.addWidget(self._target_port, 0, 3)
-        investigation.addWidget(QLabel("Внутренняя сеть", self), 1, 0)
-        investigation.addWidget(self._internal_network, 1, 1, 1, 3)
-        investigate_button = QPushButton("Найти NetSupport RAT", self)
+        self._internal_network.setMinimumWidth(132)
+        investigation_form = QHBoxLayout()
+        investigation_form.setSpacing(8)
+        investigation_form.addWidget(QLabel("Внешний IP / индикатор", self))
+        investigation_form.addWidget(self._target_ip)
+        investigation_form.addWidget(QLabel("Порт", self))
+        investigation_form.addWidget(self._target_port)
+        investigation_form.addWidget(QLabel("Внутренняя сеть", self))
+        investigation_form.addWidget(self._internal_network)
+        investigation_form.addStretch(1)
+        investigate_button = QPushButton("Проверить индикатор", self)
         investigate_button.setProperty("buttonRole", "primary")
         investigate_button.clicked.connect(self._start_investigation)
-        investigation.addWidget(investigate_button, 2, 0, 1, 4)
-        for row, key, label in (
-            (3, "ioc", "Совпадение IOC"),
-            (4, "first_packet", "Первый пакет"),
-            (5, "infected_ip", "Заражённый IP"),
-            (6, "mac", "MAC источника"),
-            (7, "hostname", "Имя компьютера"),
-            (8, "user", "Учётная запись"),
-            (9, "security", "Событие/правило"),
-            (10, "parser", "Разбор протоколов"),
-        ):
-            investigation.addWidget(QLabel(label, self), row, 0)
-            value = QLabel(tr("unavailable"), self)
-            value.setWordWrap(True)
-            self._investigation_labels[key] = value
-            investigation.addWidget(value, row, 1, 1, 3)
-        investigation_hint = QLabel(
-            "После импорта поиск запускается автоматически. Если результат не появился, "
-            "нажмите кнопку ещё раз: файл перечитается без изменения сохранённых данных.",
+        investigation_form.addWidget(investigate_button)
+
+        incident_card = QFrame(self)
+        incident_card.setProperty("cardKind", "incident-summary")
+        incident_layout = QVBoxLayout(incident_card)
+        incident_layout.setContentsMargins(16, 14, 16, 14)
+        incident_header = QHBoxLayout()
+        self._verdict = StatusBadge("Вердикт", "ОЖИДАНИЕ", "unknown", incident_card)
+        incident_header.addWidget(self._verdict)
+        incident_header.addStretch(1)
+        incident_layout.addLayout(incident_header)
+        self._incident_summary = QLabel(
+            "Импортируйте PCAP, чтобы проверить индикатор.", incident_card
+        )
+        self._incident_summary.setObjectName("IncidentSummary")
+        self._incident_summary.setWordWrap(True)
+        incident_layout.addWidget(self._incident_summary)
+        self._incident_time = QLabel("Начало активности: —", incident_card)
+        self._incident_time.setObjectName("IncidentTime")
+        incident_layout.addWidget(self._incident_time)
+
+        node_panel = Panel("Скомпрометированный узел", self)
+        node_grid = QGridLayout()
+        node_grid.setSpacing(10)
+
+        def add_fact(key: str, title: str, column: int) -> None:
+            card = QFrame(node_panel)
+            card.setProperty("cardKind", "investigation-fact")
+            card_layout = QVBoxLayout(card)
+            card_layout.setContentsMargins(12, 10, 8, 10)
+            card_layout.setSpacing(4)
+            heading = QLabel(title, card)
+            heading.setObjectName("InvestigationFactLabel")
+            card_layout.addWidget(heading)
+            value_row = QHBoxLayout()
+            value = QLabel("—", card)
+            value.setObjectName("InvestigationFactValue")
+            value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            value.setToolTip("Нажмите кнопку справа, чтобы скопировать значение")
+            copy_button = QToolButton(card)
+            copy_button.setText("⧉")
+            copy_button.setToolTip("Скопировать")
+            copy_button.clicked.connect(
+                lambda _checked=False, target=value: self._copy_fact_value(target)
+            )
+            value_row.addWidget(value, 1)
+            value_row.addWidget(copy_button)
+            card_layout.addLayout(value_row)
+            node_grid.addWidget(card, 0, column)
+            self._fact_values[key] = value
+
+        add_fact("infected_ip", "Заражённый IP", 0)
+        add_fact("hostname", "Имя компьютера", 1)
+        add_fact("username", "Учётная запись", 2)
+        add_fact("mac", "MAC-адрес", 3)
+        node_panel.content_layout.addLayout(node_grid)
+
+        details_panel = Panel("Технические детали", self)
+        self._details_toggle = QToolButton(details_panel)
+        self._details_toggle.setText("Показать сетевую активность и детали разбора (0)")
+        self._details_toggle.setCheckable(True)
+        self._details_toggle.setProperty("buttonRole", "secondary")
+        self._details_toggle.clicked.connect(self._toggle_details)
+        details_panel.content_layout.addWidget(self._details_toggle)
+        self._details_body = QFrame(details_panel)
+        self._details_body.setProperty("cardKind", "investigation-details")
+        details_layout = QVBoxLayout(self._details_body)
+        details_layout.setContentsMargins(12, 10, 12, 10)
+        self._details_rules = QLabel("Правила: —", self._details_body)
+        self._details_rules.setWordWrap(True)
+        self._details_stats = QLabel("Статистика сессии: —", self._details_body)
+        self._details_stats.setWordWrap(True)
+        self._details_domains = QLabel("Связанные домены: —", self._details_body)
+        self._details_domains.setWordWrap(True)
+        details_layout.addWidget(self._details_rules)
+        details_layout.addWidget(self._details_stats)
+        details_layout.addWidget(self._details_domains)
+        self._details_body.setVisible(False)
+        details_panel.content_layout.addWidget(self._details_body)
+
+        investigation_panel = Panel("Расследование атаки", self)
+        subtitle = QLabel(
+            "Проверка индикатора по исходному PCAP запускается автоматически после импорта.",
             self,
         )
-        investigation_hint.setWordWrap(True)
-        investigation_panel = Panel("Расследование атаки", self)
-        investigation_panel.content_layout.addWidget(investigation_hint)
-        investigation_panel.content_layout.addLayout(investigation)
+        subtitle.setObjectName("PageSubtitle")
+        investigation_panel.content_layout.addWidget(subtitle)
+        investigation_panel.content_layout.addLayout(investigation_form)
+        investigation_panel.content_layout.addWidget(incident_card)
+        investigation_panel.content_layout.addWidget(node_panel)
+        investigation_panel.content_layout.addWidget(details_panel)
+        self._investigation_labels = {
+            "ioc": self._incident_summary,
+            "first_packet": self._incident_time,
+            "infected_ip": self._fact_values["infected_ip"],
+            "mac": self._fact_values["mac"],
+            "hostname": self._fact_values["hostname"],
+            "user": self._fact_values["username"],
+            "security": self._details_rules,
+            "parser": self._details_stats,
+        }
+        self._set_investigation_empty()
         layout.addWidget(investigation_panel)
         layout.addStretch(1)
 
@@ -208,6 +303,7 @@ class PcapAnalyzerPage(QWidget):
         self._results_requested = None
         self._investigation_requested = None
         self._persisted_event_rule_ids = ()
+        self._persisted_events_count = 0
         self._last_snapshot = None
         for key in ("flows", "protocols", "events"):
             self._labels[key].setText(tr("unavailable"))
@@ -217,6 +313,7 @@ class PcapAnalyzerPage(QWidget):
         self._progress.setRange(0, 0)
         self._progress_text.setText(tr("indeterminate_progress"))
         self._status.setText(tr("preparing_file"))
+        self._set_investigation_empty()
         self._controller.prepare(selected)
 
     def refresh(self) -> None:
@@ -327,6 +424,7 @@ class PcapAnalyzerPage(QWidget):
             self._labels["flows"].setText(str(summary.flows_count))
             self._labels["protocols"].setText(str(summary.protocols_count))
             self._labels["events"].setText(str(summary.events_count))
+            self._persisted_events_count = summary.events_count
             self._persisted_event_rule_ids = summary.event_rule_ids
             self._status.setText(tr("data_refreshed"))
             self.data_updated.emit()
@@ -336,7 +434,9 @@ class PcapAnalyzerPage(QWidget):
         if operation == "pcap-investigation":
             investigation_outcome = cast(CaptureOutcome[AttackInvestigationReport], value)
             if not investigation_outcome.ok or investigation_outcome.value is None:
-                self._investigation_labels["parser"].setText(investigation_outcome.error_message)
+                self._details_stats.setText(
+                    f"Статистика сессии: {investigation_outcome.error_message}"
+                )
                 return
             self._render_investigation(investigation_outcome.value)
 
@@ -415,55 +515,102 @@ class PcapAnalyzerPage(QWidget):
         """Submit the guided read-only investigation for the selected file."""
         if self._selected_path is None:
             if not auto:
-                self._investigation_labels["parser"].setText(tr("choose_file_first"))
+                self._details_stats.setText(f"Статистика сессии: {tr('choose_file_first')}")
             return
         try:
+            port_text = self._target_port.text().strip()
             query = AttackInvestigationQuery(
                 target_ip=self._target_ip.text().strip(),
-                target_port=int(self._target_port.text().strip()),
+                target_port=int(port_text) if port_text else None,
                 internal_network=self._internal_network.text().strip(),
             )
         except (TypeError, ValueError) as error:
-            self._investigation_labels["parser"].setText(str(error))
+            self._details_stats.setText(f"Статистика сессии: {error}")
             return
         self._investigation_requested = str(self._selected_path)
-        self._investigation_labels["parser"].setText("Читаю исходный PCAP…")
+        self._verdict.set_status("ПРОВЕРКА…", "info")
+        self._incident_summary.setText("Читаю исходный PCAP и сопоставляю сетевые признаки…")
+        self._details_stats.setText("Статистика сессии: выполняется разбор…")
         self._controller.investigate(self._selected_path, query)
 
     def _render_investigation(self, report: AttackInvestigationReport) -> None:
-        """Render evidence and explain missing protocol identity fields honestly."""
-        self._investigation_labels["ioc"].setText(
-            ("найдено" if report.target_flow_found else "не найдено")
-            + f"; пакетов: {report.target_packet_count}"
-        )
-        if report.first_packet_us is None:
-            first_packet = "не найдено"
-        else:
-            first_packet = (
-                datetime.fromtimestamp(report.first_packet_us / 1_000_000, tz=UTC).isoformat(
-                    timespec="milliseconds"
-                )
-                + f" UTC ({report.first_packet_us} мкс)"
-            )
-        self._investigation_labels["first_packet"].setText(first_packet)
-        self._investigation_labels["infected_ip"].setText(report.infected_ip or "не найден")
-        self._investigation_labels["mac"].setText(", ".join(report.infected_macs) or "не найден")
-        self._investigation_labels["hostname"].setText(
-            ", ".join(report.hostnames) or "не найден в распознанных полях"
-        )
-        self._investigation_labels["user"].setText(
-            ", ".join(report.user_accounts) or "не найден в распознанных полях"
-        )
-        security_text = " ".join(report.security_evidence)
-        if self._persisted_event_rule_ids:
-            security_text += (
-                f" Сохранённых событий безопасности: {len(self._persisted_event_rule_ids)}; "
-                f"правила: {', '.join(self._persisted_event_rule_ids)}."
+        """Render a concise incident card and keep protocol noise behind details."""
+        if report.target_flow_found:
+            self._verdict.set_status("ОБНАРУЖЕНА УГРОЗА · NETSUPPORT RAT", "critical")
+            self._incident_summary.setText(
+                f"Зафиксировано {format_count(report.target_packet_count)} пакетов обмена "
+                f"с вредоносным сервером {self._target_label(report)}."
             )
         else:
-            security_text += " Сохранённых событий безопасности в сессии не найдено."
-        self._investigation_labels["security"].setText(security_text)
-        self._investigation_labels["parser"].setText(
-            f"{report.parser_status}. Просмотрено пакетов: {report.packets_scanned}. "
-            + " ".join(report.notes)
+            self._verdict.set_status("УГРОЗ НЕ ОБНАРУЖЕНО", "ok")
+            self._incident_summary.setText(
+                f"Совпадений с индикатором {self._target_label(report)} не найдено."
+            )
+        self._incident_time.setText(
+            f"Начало активности: {format_timestamp_utc_us(report.first_packet_us)}"
+        )
+        hostname = report.hostname or next(iter(report.hostnames), None)
+        username = report.username or next(iter(report.user_accounts), None)
+        self._fact_values["infected_ip"].setText(report.infected_ip or "—")
+        self._fact_values["hostname"].setText(hostname or "—")
+        self._fact_values["username"].setText(username or "—")
+        self._fact_values["mac"].setText(report.infected_macs[0] if report.infected_macs else "—")
+
+        rules = ", ".join(self._persisted_event_rule_ids)
+        if rules:
+            self._details_rules.setText(f"Правила безопасности: {rules}")
+        else:
+            self._details_rules.setText(
+                "Правила безопасности: событий в сессии — "
+                f"{format_count(self._persisted_events_count)}"
+            )
+        self._details_stats.setText(
+            f"Статистика сессии: пакетов в PCAP — {format_count(report.packets_scanned)}; "
+            f"пакетов индикатора — {format_count(report.target_packet_count)}; "
+            f"статус разбора — {report.parser_status}."
+        )
+        domains = report.related_domains
+        self._details_toggle.setText(
+            f"Показать сетевую активность и детали разбора ({format_count(len(domains))})"
+        )
+        self._details_domains.setText(
+            "Связанные домены: " + (", ".join(domains) if domains else "нет данных")
+        )
+
+    def _set_investigation_empty(self) -> None:
+        """Reset the investigation card when a new source file is selected."""
+        self._verdict.set_status("ОЖИДАНИЕ", "unknown")
+        self._incident_summary.setText("Импортируйте PCAP, чтобы проверить индикатор.")
+        self._incident_time.setText("Начало активности: —")
+        for value in self._fact_values.values():
+            value.setText("—")
+        self._details_rules.setText("Правила безопасности: —")
+        self._details_stats.setText("Статистика сессии: —")
+        self._details_domains.setText("Связанные домены: —")
+        self._details_toggle.setText("Показать сетевую активность и детали разбора (0)")
+        self._details_toggle.setChecked(False)
+        self._details_body.setVisible(False)
+
+    def _toggle_details(self, expanded: bool) -> None:
+        """Expand or collapse technical evidence on demand."""
+        self._details_body.setVisible(expanded)
+        self._details_toggle.setText(
+            ("Скрыть" if expanded else "Показать")
+            + self._details_toggle.text().removeprefix("Скрыть").removeprefix("Показать")
+        )
+
+    @staticmethod
+    def _copy_fact_value(value: QLabel) -> None:
+        """Copy a visible incident fact without exposing hidden technical data."""
+        text = value.text()
+        if text and text != "—":
+            QApplication.clipboard().setText(text)
+
+    @staticmethod
+    def _target_label(report: AttackInvestigationReport) -> str:
+        """Format an IOC with an optional port without exposing a sentinel value."""
+        return (
+            f"{report.target_ip}:{report.target_port}"
+            if report.target_port is not None
+            else report.target_ip
         )

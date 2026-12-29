@@ -44,16 +44,19 @@ _BUILDERS: dict[LinkLayer, Any] = {
     LinkLayer.RAW_IP: _raw_ip,
     LinkLayer.PPP: PPP,
 }
-_ASCII_STRING = re.compile(rb"[A-Za-z0-9][A-Za-z0-9_.@/\\-]{2,63}")
+_ASCII_STRING = re.compile(rb"[A-Za-z0-9][A-Za-z0-9_.$@/\\-]{2,63}")
 _UTF16_STRING = re.compile(rb"(?:[A-Za-z0-9][\x00]){3,63}")
 _USER_PATTERNS = (
-    re.compile(r"(?i)theluckyturkey[\\/]+([a-z0-9._-]{2,64})"),
-    re.compile(r"(?i)(?:user(?:name)?|account|principal|client)[=:\s]+([a-z0-9._-]{2,64})"),
-    re.compile(r"(?i)([a-z0-9._-]{2,64})@theluckyturkey(?:\.[a-z0-9.-]+)?"),
+    re.compile(r"(?i)theluckyturkey[\\/]+([a-z0-9._$-]{2,64})"),
+    re.compile(r"(?i)(?:user(?:name)?|account|principal|client)[=:\s]+([a-z0-9._$-]{2,64})"),
+    re.compile(r"(?i)([a-z0-9._$-]{2,64})@theluckyturkey(?:\.[a-z0-9.-]+)?"),
 )
 _HOST_PATTERNS = (
     re.compile(r"(?i)(?:host(?:name)?|computer(?:name)?)[=:\s]+([a-z0-9][a-z0-9_.-]{2,63})"),
     re.compile(r"(?i)cifs/([a-z0-9][a-z0-9_.-]{2,63})"),
+)
+_IGNORED_IDENTITY_VALUES = frozenset(
+    {"host", "user", "client", "account", "principal", "ldapservicename", "servicename"}
 )
 
 
@@ -74,6 +77,7 @@ class PcapInvestigator:
         identity_candidates: list[tuple[str, str, tuple[int, ...], bytes, Any]] = []
         hostnames: set[str] = set()
         users: set[str] = set()
+        related_domains: set[str] = set()
         try:
             frames.open()
             while True:
@@ -92,9 +96,9 @@ class PcapInvestigator:
                     source_ip = ipaddress.ip_address(source)
                     destination_ip = ipaddress.ip_address(destination)
 
-                    if (
-                        source_ip == target or destination_ip == target
-                    ) and query.target_port in ports:
+                    if (source_ip == target or destination_ip == target) and (
+                        query.target_port is None or query.target_port in ports
+                    ):
                         target_packets += 1
                         if first_packet_us is None or frame.captured_at_us < first_packet_us:
                             first_packet_us = frame.captured_at_us
@@ -141,7 +145,7 @@ class PcapInvestigator:
                     query.domain_controller_ip,
                 ):
                     identity_payloads.append(payload)
-                    self._collect_protocol_identity(packet, hostnames, users)
+                    self._collect_protocol_identity(packet, hostnames, users, related_domains)
                     self._collect_text_identity(payload, hostnames, users)
         notes: tuple[str, ...] = (
             "Имя компьютера и пользователь ищутся в DHCP/DNS/NBNS/LLMNR и "
@@ -156,10 +160,15 @@ class PcapInvestigator:
             if identity_payloads
             else "Подходящие пакеты к контроллеру домена не найдены"
         )
+        target_label = (
+            f"{query.target_ip}:{query.target_port}"
+            if query.target_port is not None
+            else query.target_ip
+        )
         evidence = (
-            (f"Совпадение IOC: {query.target_ip}:{query.target_port}, пакетов: {target_packets}.",)
+            (f"Совпадение IOC: {target_label}, пакетов: {target_packets}.",)
             if target_packets
-            else (f"IOC {query.target_ip}:{query.target_port} в PCAP не найден.",)
+            else (f"IOC {target_label} в PCAP не найден.",)
         )
         return AttackInvestigationReport(
             target_ip=query.target_ip,
@@ -175,6 +184,9 @@ class PcapInvestigator:
             packets_scanned=packets_scanned,
             parser_status=parser_status,
             notes=notes,
+            hostname=next(iter(sorted(hostnames)), None),
+            username=next(iter(sorted(users)), None),
+            related_domains=tuple(sorted(related_domains)),
         )
 
     @staticmethod
@@ -238,7 +250,12 @@ class PcapInvestigator:
         )
 
     @staticmethod
-    def _collect_protocol_identity(packet: Any, hostnames: set[str], users: set[str]) -> None:
+    def _collect_protocol_identity(
+        packet: Any,
+        hostnames: set[str],
+        users: set[str],
+        related_domains: set[str],
+    ) -> None:
         dhcp = packet.getlayer(DHCP)
         if dhcp is not None:
             for option in getattr(dhcp, "options", ()):
@@ -248,13 +265,13 @@ class PcapInvestigator:
                 if name in {"hostname", "client_FQDN"}:
                     text = PcapInvestigator._as_text(value)
                     if text:
-                        hostnames.add(text.split(".")[0])
+                        PcapInvestigator._add_hostname(text, hostnames)
         dns = packet.getlayer(DNS)
         if dns is not None and getattr(dns, "qd", None) is not None:
             name = getattr(dns.qd, "qname", b"")
             text = PcapInvestigator._as_text(name).rstrip(".")
             if text and text.lower() not in {"theluckyturkey", "theluckyturkey.local"}:
-                hostnames.add(text)
+                related_domains.add(text)
 
     @staticmethod
     def _collect_text_identity(payload: bytes, hostnames: set[str], users: set[str]) -> None:
@@ -268,9 +285,42 @@ class PcapInvestigator:
         )
         text = "\n".join(strings)
         for pattern in _USER_PATTERNS:
-            users.update(match.group(1) for match in pattern.finditer(text))
+            for match in pattern.finditer(text):
+                PcapInvestigator._add_username(match.group(1), users, hostnames)
         for pattern in _HOST_PATTERNS:
-            hostnames.update(match.group(1) for match in pattern.finditer(text))
+            for match in pattern.finditer(text):
+                PcapInvestigator._add_hostname(match.group(1), hostnames)
+
+    @staticmethod
+    def _add_hostname(value: str, hostnames: set[str]) -> None:
+        """Keep only a client host label, not DNS/SRV/DC noise."""
+        candidate = value.strip(".\x00 \t\r\n").split(".", 1)[0]
+        if (
+            not candidate
+            or candidate.startswith("_")
+            or candidate.endswith("$")
+            or candidate.lower().endswith("-dc")
+            or "luckyturkey-dc" in candidate.lower()
+            or candidate.lower() in _IGNORED_IDENTITY_VALUES
+        ):
+            return
+        if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{2,63}", candidate):
+            hostnames.add(candidate.upper())
+
+    @staticmethod
+    def _add_username(value: str, users: set[str], hostnames: set[str]) -> None:
+        """Keep a human account and reject machine accounts/host names."""
+        candidate = value.strip(".\x00 \t\r\n").split("\\")[-1].split("/")[-1]
+        if (
+            not candidate
+            or candidate.endswith("$")
+            or "." in candidate
+            or candidate.lower() in _IGNORED_IDENTITY_VALUES
+            or candidate.upper() in hostnames
+        ):
+            return
+        if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{1,63}", candidate):
+            users.add(candidate.lower())
 
     @staticmethod
     def _as_text(value: object) -> str:
