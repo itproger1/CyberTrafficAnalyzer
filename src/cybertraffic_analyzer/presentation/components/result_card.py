@@ -55,6 +55,13 @@ class ResultCard(QFrame):
         """
         self._value.setText(value)
 
+    def set_alert(self, level: str | None) -> None:
+        """Emphasize a non-zero security metric without changing its value."""
+        self.setProperty("alertLevel", level or "none")
+        style = self.style()
+        style.unpolish(self)
+        style.polish(self)
+
     @property
     def value_label(self) -> QLabel:
         """Return the value label for presentation pages that retain a live map."""

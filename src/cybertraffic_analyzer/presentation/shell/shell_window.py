@@ -141,6 +141,7 @@ class ShellWindow(QMainWindow):
         signal = getattr(overview, "operational_status_changed", None)
         if signal is not None:
             signal.connect(self._topbar.set_operational_status)
+            signal.connect(self._navigation.set_operational_status)
 
     @property
     def registry(self) -> SectionRegistry:

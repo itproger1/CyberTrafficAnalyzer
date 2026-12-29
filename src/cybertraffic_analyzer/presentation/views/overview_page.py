@@ -40,6 +40,7 @@ from cybertraffic_analyzer.presentation.controllers.network_controller import (
     NetworkController,
     NetworkOutcome,
 )
+from cybertraffic_analyzer.presentation.formatting import format_count, format_timestamp_us
 from cybertraffic_analyzer.presentation.i18n import display_enum, tr
 from cybertraffic_analyzer.presentation.styles.theme import SPACING
 
@@ -91,7 +92,9 @@ class OverviewPage(QWidget):
         self._labels["health"] = legacy_health
         status_row.addWidget(self._status, 1)
         self._capture_badge = StatusBadge("ЗАХВАТ", "НЕДОСТУПЕН", "unknown", self)
-        self._pipeline_badge = StatusBadge("КОНВЕЙЕР", "НЕДОСТУПЕН", "unknown", self)
+        self._pipeline_badge = StatusBadge("ОБРАБОТКА", "НЕДОСТУПНА", "unknown", self)
+        self._capture_badge.setVisible(False)
+        self._pipeline_badge.setVisible(False)
         status_row.addWidget(self._capture_badge)
         status_row.addWidget(self._pipeline_badge)
         layout.addLayout(status_row)
@@ -179,10 +182,10 @@ class OverviewPage(QWidget):
         self._system_source = QLabel("Источник данных: нет активной сессии", system_panel)
         self._system_source.setObjectName("StatusText")
         self._system_capture = StatusBadge("ЗАХВАТ", "НЕДОСТУПЕН", "unknown", system_panel)
-        self._system_pipeline = StatusBadge("КОНВЕЙЕР", "НЕДОСТУПЕН", "unknown", system_panel)
+        self._system_pipeline = StatusBadge("ОБРАБОТКА", "НЕДОСТУПНА", "unknown", system_panel)
+        self._system_capture.setVisible(False)
+        self._system_pipeline.setVisible(False)
         system_panel.content_layout.addWidget(self._system_source)
-        system_panel.content_layout.addWidget(self._system_capture)
-        system_panel.content_layout.addWidget(self._system_pipeline)
         system_panel.content_layout.addStretch(1)
 
         bottom_grid = QGridLayout()
@@ -215,7 +218,7 @@ class OverviewPage(QWidget):
             self._pipeline_badge.set_status("НЕДОСТУПЕН", "unknown")
             self._system_pipeline.set_status("НЕДОСТУПЕН", "unknown")
             self._labels["health"].setText(tr("no_live_projection"))
-            self.operational_status_changed.emit("НЕДОСТУПЕН", "unknown", "НЕДОСТУПЕН", "unknown")
+            self.operational_status_changed.emit("НЕДОСТУПЕН", "unknown", "НЕДОСТУПНА", "unknown")
 
     def _dashboard_state_changed(self, resource: str, value: object) -> None:
         """Render dashboard PageState including stale/error states."""
@@ -260,7 +263,7 @@ class OverviewPage(QWidget):
                 self._capture_badge.set_status("НЕДОСТУПЕН", "unknown")
                 self._system_capture.set_status("НЕДОСТУПЕН", "unknown")
                 self.operational_status_changed.emit(
-                    "НЕДОСТУПЕН", "unknown", "НЕДОСТУПЕН", "unknown"
+                    "НЕДОСТУПЕН", "unknown", "НЕДОСТУПНА", "unknown"
                 )
             else:
                 suffix = f" ({tr('stale').lower()})" if snapshot.stale else ""
@@ -289,7 +292,16 @@ class OverviewPage(QWidget):
             "events": dashboard.events_total,
             "incidents": dashboard.incidents_total,
         }.items():
-            self._labels[key].setText(f"{value:,}".replace(",", " "))
+            self._labels[key].setText(format_count(value))
+            if key in {"events", "incidents"}:
+                alert = (
+                    "critical"
+                    if key == "incidents" and value > 0
+                    else "warning"
+                    if value > 0
+                    else None
+                )
+                self._cards[key].set_alert(alert)
         if dashboard.pipeline is None:
             self._system_source.setText(tr("no_active_session"))
         else:
@@ -344,6 +356,6 @@ class OverviewPage(QWidget):
             event.id,
             event.rule_id,
             display_enum(event.severity),
-            event.detected_at_us,
+            format_timestamp_us(event.detected_at_us),
             display_enum(event.status),
         )

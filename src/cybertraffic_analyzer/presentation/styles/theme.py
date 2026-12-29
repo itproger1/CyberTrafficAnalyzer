@@ -39,6 +39,8 @@ COLORS: dict[str, str] = {
     "warn": "#D7A64A",
     "error": "#D95C5C",
     "critical": "#A83D4B",
+    "warning_surface": "#211E18",
+    "critical_surface": "#24181D",
     "severity_info": "#6E86A8",
     "severity_low": "#43C7D9",
     "severity_medium": "#D7A64A",
@@ -449,7 +451,7 @@ def _typography_rules() -> list[str]:
             },
         ),
         _rule(
-            "#NavGroupLabel",
+            "#NavGroupLabel, #SidebarHealthLabel",
             {
                 "font-size": font_size("size_xs"),
                 "font-weight": str(FONTS["weight_bold"]),
@@ -590,6 +592,22 @@ def _surface_rules() -> list[str]:
             },
         ),
         _rule(
+            "QFrame[cardKind='metric'][alertLevel='warning']",
+            {
+                "background-color": color("warning_surface"),
+                "border": f"1px solid {color('warn')}",
+                "border-top": f"3px solid {color('warn')}",
+            },
+        ),
+        _rule(
+            "QFrame[cardKind='metric'][alertLevel='critical']",
+            {
+                "background-color": color("critical_surface"),
+                "border": f"1px solid {color('critical')}",
+                "border-top": f"3px solid {color('critical')}",
+            },
+        ),
+        _rule(
             "QFrame[cardKind='nav']:hover",
             {"background-color": color("hover"), "border-radius": radius("md")},
         ),
@@ -724,6 +742,16 @@ def _surface_rules() -> list[str]:
                 "color": color("error"),
                 "background-color": color("surface_alt"),
                 "border": f"1px solid {color('error')}",
+                "border-radius": radius("md"),
+                "padding": px("sm"),
+            },
+        ),
+        _rule(
+            "QLabel#WarningBanner",
+            {
+                "color": color("warn"),
+                "background-color": color("warning_surface"),
+                "border": f"1px solid {color('warn')}",
                 "border-radius": radius("md"),
                 "padding": px("sm"),
             },

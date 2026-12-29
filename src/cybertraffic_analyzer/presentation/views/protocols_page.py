@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import time
+from math import ceil
 from typing import cast
 
 from PySide6.QtWidgets import (
     QComboBox,
     QFormLayout,
     QLabel,
-    QLineEdit,
     QPushButton,
     QTableView,
     QVBoxLayout,
@@ -27,6 +28,7 @@ from cybertraffic_analyzer.presentation.components.refresh_coordinator import Re
 from cybertraffic_analyzer.presentation.components.ui_primitives import (
     PageHeader,
     Panel,
+    ShareBarDelegate,
     configure_table_view,
 )
 from cybertraffic_analyzer.presentation.controllers.network_controller import (
@@ -35,6 +37,7 @@ from cybertraffic_analyzer.presentation.controllers.network_controller import (
     ProtocolAggregateRow,
     ProtocolSeriesRow,
 )
+from cybertraffic_analyzer.presentation.formatting import format_timestamp_us
 from cybertraffic_analyzer.presentation.i18n import tr
 
 
@@ -52,23 +55,22 @@ class ProtocolsPage(QWidget):
         self._controller = controller
         self._refresh = RefreshCoordinator(query_executor, self)
         self._session_id: str | None = None
+        self._sessions: dict[str, SessionRecord] = {}
 
         self._session = QComboBox(self)
         self._session.currentIndexChanged.connect(self._session_changed)
-        self._start = QLineEdit(self)
-        self._start.setPlaceholderText(tr("start_us"))
-        self._end = QLineEdit(self)
-        self._end.setPlaceholderText(tr("end_us"))
-        self._bucket = QLineEdit(self)
-        self._bucket.setPlaceholderText(tr("bucket_us"))
+        self._time_range = QComboBox(self)
+        self._time_range.addItem("Весь файл", "all")
+        self._time_range.addItem("Последние 5 минут", 5 * 60 * 1_000_000)
+        self._time_range.addItem("Последний час", 60 * 60 * 1_000_000)
+        self._time_range.addItem("Последние 24 часа", 24 * 60 * 60 * 1_000_000)
+        self._time_range.currentIndexChanged.connect(self._update_range_hint)
         series_button = QPushButton(tr("load_series"), self)
         series_button.clicked.connect(self._load_series)
 
         form = QFormLayout()
         form.addRow(tr("session"), self._session)
-        form.addRow(tr("start"), self._start)
-        form.addRow(tr("end"), self._end)
-        form.addRow(tr("interval"), self._bucket)
+        form.addRow("Период", self._time_range)
         form.addRow(series_button)
 
         self._totals_model = PagedTableModel(
@@ -79,6 +81,7 @@ class ProtocolsPage(QWidget):
         self._totals_table = QTableView(self)
         self._totals_table.setModel(self._totals_model)
         configure_table_view(self._totals_table)
+        self._totals_table.setItemDelegateForColumn(4, ShareBarDelegate(self._totals_table))
         self._series_model = PagedTableModel(
             (
                 tr("bucket_start"),
@@ -97,9 +100,11 @@ class ProtocolsPage(QWidget):
         self._status = QLabel(tr("loading_sessions"), self)
         self._status.setWordWrap(True)
         self._series_status = QLabel(
-            "Временной ряд доступен только для явно заданного диапазона [начало, конец).", self
+            "Выберите понятный период — приложение само подставит границы анализа.", self
         )
         self._series_status.setWordWrap(True)
+        self._range_hint = QLabel("Выберите сессию и период.", self)
+        self._range_hint.setObjectName("MutedText")
 
         layout = QVBoxLayout(self)
         layout.setSpacing(16)
@@ -119,6 +124,7 @@ class ProtocolsPage(QWidget):
         layout.addWidget(totals_panel, 1)
         series_panel = Panel(tr("protocol_trends"), self)
         series_panel.content_layout.addWidget(self._series_status)
+        series_panel.content_layout.addWidget(self._range_hint)
         series_panel.content_layout.addWidget(self._series_table)
         layout.addWidget(series_panel, 1)
 
@@ -161,6 +167,7 @@ class ProtocolsPage(QWidget):
         self._session_id = value if isinstance(value, str) else None
         if self._session_id is not None:
             self._request_totals()
+        self._update_range_hint()
 
     def _request_totals(self) -> None:
         """Request SQL aggregate rows; no full flow collection reaches the page."""
@@ -175,16 +182,21 @@ class ProtocolsPage(QWidget):
         )
 
     def _load_series(self) -> None:
-        """Parse an explicit bounded half-open interval and request its SQL series."""
+        """Resolve a friendly period into a bounded SQL series query."""
         if self._session_id is None:
             self._series_status.setText(tr("select_session_first"))
             return
+        session = self._sessions.get(self._session_id)
+        if session is None:
+            self._series_status.setText(tr("select_session_first"))
+            return
         try:
+            start_us, end_us, bucket_size_us = self._resolve_range(session)
             query = ProtocolSeriesQuery(
                 session_id=self._session_id,
-                start_us=int(self._start.text()),
-                end_us=int(self._end.text()),
-                bucket_size_us=int(self._bucket.text()),
+                start_us=start_us,
+                end_us=end_us,
+                bucket_size_us=bucket_size_us,
             )
         except (TypeError, ValueError) as error:
             self._series_status.setText(str(error) or tr("invalid_series_range"))
@@ -196,6 +208,30 @@ class ProtocolsPage(QWidget):
                 isinstance(outcome, NetworkOutcome) and outcome.ok and outcome.value == ()
             ),
         )
+
+    def _update_range_hint(self) -> None:
+        """Explain the selected period without exposing raw microseconds."""
+        if self._session_id is None or self._session_id not in self._sessions:
+            self._range_hint.setText("Выберите сессию и период.")
+            return
+        start, end, bucket = self._resolve_range(self._sessions[self._session_id])
+        self._range_hint.setText(
+            f"{format_timestamp_us(start)} — {format_timestamp_us(end)} · "
+            f"интервал {max(1, bucket // 60_000_000)} мин"
+        )
+
+    def _resolve_range(self, session: SessionRecord) -> tuple[int, int, int]:
+        """Resolve a preset against the selected session boundaries."""
+        end = session.finished_at_us or time.time_ns() // 1_000
+        end = max(end, session.started_at_us + 1)
+        selected = self._time_range.currentData()
+        if selected == "all":
+            start = session.started_at_us
+        else:
+            start = max(session.started_at_us, end - int(selected))
+        span = max(1, end - start)
+        bucket = max(60_000_000, ceil(span / 2048))
+        return start, end, bucket
 
     def _state_changed(self, resource: str, value: object) -> None:
         """Render only the state belonging to the corresponding query resource."""
@@ -222,10 +258,14 @@ class ProtocolsPage(QWidget):
             self._status.setText(outcome.error_message)
             return
         sessions = cast(tuple[SessionRecord, ...], outcome.value)
+        self._sessions = {session.id: session for session in sessions}
         self._session.blockSignals(True)
         self._session.clear()
         for session in sessions:
-            self._session.addItem(session.id, session.id)
+            self._session.addItem(
+                f"{format_timestamp_us(session.started_at_us)} · {session.id[:8]}",
+                session.id,
+            )
         self._session.blockSignals(False)
         if sessions:
             self._session.setCurrentIndex(0)
@@ -280,8 +320,8 @@ class ProtocolsPage(QWidget):
     def _map_series(row: ProtocolSeriesRow) -> tuple[object, ...]:
         """Map an immutable series projection to scalar table cells."""
         return (
-            row.bucket_start_us,
-            row.bucket_end_us,
+            format_timestamp_us(row.bucket_start_us),
+            format_timestamp_us(row.bucket_end_us),
             row.protocol,
             row.flows,
             row.packets,

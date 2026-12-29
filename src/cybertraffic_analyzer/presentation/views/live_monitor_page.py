@@ -26,6 +26,7 @@ from cybertraffic_analyzer.presentation.controllers.live_monitor_controller impo
     LiveInterfaceCapabilities,
     LiveMonitorController,
 )
+from cybertraffic_analyzer.presentation.formatting import humanize_capture_error
 from cybertraffic_analyzer.presentation.i18n import display_enum, tr
 
 
@@ -45,7 +46,7 @@ class LiveMonitorPage(QWidget):
 
         title = PageHeader(
             "Мониторинг трафика",
-            "Контролируйте фактический захват, счётчики конвейера и доступность интерфейса.",
+            "Контролируйте фактический захват, счётчики обработки и доступность интерфейса.",
             self,
         )
         self._status = QLabel(tr("capture_loading"), self)
@@ -208,13 +209,15 @@ class LiveMonitorPage(QWidget):
             return
         if operation == "start":
             if isinstance(result, Exception):
-                self._set_diagnostic(tr("capture_not_started", detail=result))
+                self._set_diagnostic(humanize_capture_error(result))
             else:
                 outcome = cast(SessionStartResult, result)
                 if outcome.ok:
                     self._set_status(tr("capture_started"))
                 else:
-                    self._set_diagnostic(outcome.reason or tr("capture_start_rejected"))
+                    self._set_diagnostic(
+                        humanize_capture_error(outcome.reason or tr("capture_start_rejected"))
+                    )
             return
         if operation == "stop":
             if isinstance(result, Exception):

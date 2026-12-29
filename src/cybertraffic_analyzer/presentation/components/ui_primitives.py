@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from PySide6.QtCore import QRectF, QSize, Qt
+from PySide6.QtCore import QModelIndex, QPersistentModelIndex, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -12,6 +12,9 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QTableView,
     QVBoxLayout,
     QWidget,
@@ -232,3 +235,36 @@ class ProtocolDonutChart(QWidget):
         painter.setPen(QColor(COLORS["text"]))
         painter.drawText(inner, Qt.AlignmentFlag.AlignCenter, f"{total:,}".replace(",", " "))
         painter.end()
+
+
+class ShareBarDelegate(QStyledItemDelegate):
+    """Paint a compact horizontal share bar inside a table cell."""
+
+    def paint(
+        self,
+        painter: QPainter,
+        option: QStyleOptionViewItem,
+        index: QModelIndex | QPersistentModelIndex,
+    ) -> None:
+        """Draw the percentage as both a bar and a precise label."""
+        rect = option.rect
+        value = str(index.data() or "0%").replace("%", "").replace(",", ".")
+        try:
+            ratio = min(1.0, max(0.0, float(value) / 100.0))
+        except ValueError:
+            super().paint(painter, option, index)
+            return
+        painter.save()
+        if option.state & QStyle.StateFlag.State_Selected:
+            painter.fillRect(rect, option.palette.highlight())
+        bar = rect.adjusted(8, rect.height() // 2 - 4, -8, -(rect.height() // 2 - 4))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(COLORS["surface_alt"]))
+        painter.drawRoundedRect(bar, 4, 4)
+        filled = bar.adjusted(0, 0, int(bar.width() * ratio - bar.width()), 0)
+        if ratio > 0:
+            painter.setBrush(QColor(COLORS["accent"]))
+            painter.drawRoundedRect(filled, 4, 4)
+        painter.setPen(QColor(COLORS["text"]))
+        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, str(index.data() or ""))
+        painter.restore()

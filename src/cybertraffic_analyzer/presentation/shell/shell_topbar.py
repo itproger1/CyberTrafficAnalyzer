@@ -84,9 +84,11 @@ class ShellTopbar(QFrame):
         layout.addWidget(self._refresh_button)
 
         self._capture = StatusBadge("ЗАХВАТ", "НЕДОСТУПЕН", "unknown", self)
-        self._pipeline = StatusBadge("КОНВЕЙЕР", "НЕДОСТУПЕН", "unknown", self)
-        layout.addWidget(self._capture)
-        layout.addWidget(self._pipeline)
+        self._pipeline = StatusBadge("ОБРАБОТКА", "НЕДОСТУПЕН", "unknown", self)
+        # Operational status lives in the sidebar footer; keep the objects for
+        # the stable API surface without duplicating them in the clean topbar.
+        self._capture.setVisible(False)
+        self._pipeline.setVisible(False)
 
         self._about_button = QPushButton(tr("about"), self)
         self._about_button.setObjectName("ShellAboutButton")

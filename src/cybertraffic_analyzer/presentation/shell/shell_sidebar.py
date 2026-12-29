@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from cybertraffic_analyzer.presentation.components.ui_primitives import StatusBadge
 from cybertraffic_analyzer.presentation.shell.section_registry import (
     SectionDescriptor,
     SectionRegistry,
@@ -98,6 +99,13 @@ class ShellSidebar(QFrame):
             layout.addSpacing(int(SPACING["md"]))
         layout.addStretch(1)
 
+        health = QLabel("СОСТОЯНИЕ СИСТЕМЫ", self)
+        health.setObjectName("SidebarHealthLabel")
+        layout.addWidget(health)
+        self._capture_status = StatusBadge("ЗАХВАТ", "НЕДОСТУПЕН", "unknown", self)
+        self._processing_status = StatusBadge("ОБРАБОТКА", "НЕДОСТУПНА", "unknown", self)
+        layout.addWidget(self._capture_status)
+        layout.addWidget(self._processing_status)
         footer = QLabel("ЛОКАЛЬНЫЙ УЗЕЛ АНАЛИТИКИ", self)
         footer.setObjectName("ShellFooterLabel")
         layout.addWidget(footer)
@@ -156,6 +164,17 @@ class ShellSidebar(QFrame):
         return tuple(
             self._buttons[descriptor.section_id] for descriptor in self._registry.descriptors
         )
+
+    def set_operational_status(
+        self,
+        capture_value: str,
+        capture_state: str,
+        processing_value: str,
+        processing_state: str,
+    ) -> None:
+        """Render the single operational status surface in the sidebar footer."""
+        self._capture_status.set_status(capture_value, capture_state)
+        self._processing_status.set_status(processing_value, processing_state)
 
 
 def cast_text(value: object) -> str:

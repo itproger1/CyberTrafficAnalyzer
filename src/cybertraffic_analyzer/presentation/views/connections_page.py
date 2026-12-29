@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from typing import cast
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QComboBox,
-    QFormLayout,
     QGridLayout,
     QLabel,
     QLineEdit,
@@ -42,6 +40,7 @@ from cybertraffic_analyzer.presentation.controllers.network_controller import (
     NetworkController,
     NetworkOutcome,
 )
+from cybertraffic_analyzer.presentation.formatting import format_timestamp_us
 from cybertraffic_analyzer.presentation.i18n import display_enum, tr
 
 
@@ -87,14 +86,22 @@ class ConnectionsPage(QWidget):
         apply_button.setProperty("buttonRole", "primary")
         apply_button.clicked.connect(self._apply_filters)
 
-        filters = QFormLayout()
-        filters.addRow(tr("session"), self._session)
-        filters.addRow(tr("source"), self._source)
-        filters.addRow(tr("destination"), self._destination)
-        filters.addRow(tr("protocol"), self._protocol)
-        filters.addRow(tr("state"), self._state)
-        filters.addRow(tr("sort"), self._sort)
-        filters.addRow(apply_button)
+        filters = QGridLayout()
+        fields = (
+            (tr("session"), self._session),
+            (tr("source"), self._source),
+            (tr("destination"), self._destination),
+            (tr("protocol"), self._protocol),
+            (tr("state"), self._state),
+            (tr("sort"), self._sort),
+        )
+        for index, (label, field) in enumerate(fields):
+            column = index % 3
+            row = (index // 3) * 2
+            filters.addWidget(QLabel(label, self), row, column)
+            filters.addWidget(field, row + 1, column)
+            filters.setColumnStretch(column, 1)
+        filters.addWidget(apply_button, 4, 0, 1, 3)
 
         self._model = PagedTableModel(
             (
@@ -115,6 +122,10 @@ class ConnectionsPage(QWidget):
         self._table.setObjectName("ConnectionsTable")
         self._table.setModel(self._model)
         configure_table_view(self._table)
+        self._table.setColumnWidth(1, 220)
+        self._table.setColumnWidth(2, 220)
+        self._table.setColumnWidth(7, 168)
+        self._table.setColumnWidth(8, 168)
         self._table.doubleClicked.connect(self._detail_selected)
         self._previous = QPushButton(tr("previous"), self)
         self._next = QPushButton(tr("next"), self)
@@ -351,7 +362,7 @@ class ConnectionsPage(QWidget):
             f"Поток {flow.id}: {flow.src_addr}:{flow.src_port} → "
             f"{flow.dst_addr}:{flow.dst_port}; {display_enum(flow.protocol)}; "
             f"{display_enum(flow.state)}; "
-            f"первый пакет={self._format_timestamp(flow.first_seen_us)}; "
+            f"первый пакет={format_timestamp_us(flow.first_seen_us)}; "
             f"{tr('packets').lower()}={flow.packets_up + flow.packets_down}; "
             f"{tr('bytes').lower()}={flow.bytes_up + flow.bytes_down}"
         )
@@ -367,13 +378,6 @@ class ConnectionsPage(QWidget):
             display_enum(flow.state),
             flow.packets_up + flow.packets_down,
             flow.bytes_up + flow.bytes_down,
-            ConnectionsPage._format_timestamp(flow.first_seen_us),
-            ConnectionsPage._format_timestamp(flow.last_seen_us),
-        )
-
-    @staticmethod
-    def _format_timestamp(value_us: int) -> str:
-        """Display persisted UTC timestamps in a form understandable to users."""
-        return datetime.fromtimestamp(value_us / 1_000_000, tz=UTC).isoformat(
-            timespec="milliseconds"
+            format_timestamp_us(flow.first_seen_us),
+            format_timestamp_us(flow.last_seen_us),
         )

@@ -75,6 +75,10 @@ class PcapAnalyzerPage(QWidget):
         self._progress.setObjectName("ImportProgress")
         self._progress.setRange(0, 0)
         self._progress.setTextVisible(False)
+        self._error_banner = QLabel(self)
+        self._error_banner.setObjectName("WarningBanner")
+        self._error_banner.setWordWrap(True)
+        self._error_banner.setVisible(False)
 
         self._choose_button = QPushButton(tr("choose_pcap"), self)
         self._start_button = QPushButton(tr("start_import"), self)
@@ -102,7 +106,6 @@ class PcapAnalyzerPage(QWidget):
             (2, "flows", tr("flow_result")),
             (2, "protocols", tr("protocol_result")),
             (3, "events", tr("events")),
-            (3, "error", tr("last_error")),
         ):
             metrics.addWidget(QLabel(label, self), row, 0 if row % 2 == 0 else 2)
             value = QLabel(tr("unavailable"), self)
@@ -115,7 +118,7 @@ class PcapAnalyzerPage(QWidget):
         protocols_button = QPushButton(tr("open_protocols"), self)
         events_button = QPushButton(tr("open_threats"), self)
         for button in (flows_button, protocols_button, events_button):
-            button.setProperty("buttonRole", "ghost")
+            button.setProperty("buttonRole", "secondary")
         flows_button.clicked.connect(lambda: self._request_section("03"))
         protocols_button.clicked.connect(lambda: self._request_section("04"))
         events_button.clicked.connect(lambda: self._request_section("05"))
@@ -135,6 +138,7 @@ class PcapAnalyzerPage(QWidget):
         source_panel = Panel(tr("capture_source"), self)
         source_panel.content_layout.addWidget(self._status)
         source_panel.content_layout.addLayout(controls)
+        source_panel.content_layout.addWidget(self._error_banner)
         layout.addWidget(source_panel)
         results_panel = Panel(tr("persisted_analysis"), self)
         results_panel.content_layout.addLayout(metrics)
@@ -316,7 +320,8 @@ class PcapAnalyzerPage(QWidget):
         if operation == "pcap-results":
             results_outcome = cast(CaptureOutcome[PcapResultsSummary], value)
             if not results_outcome.ok or results_outcome.value is None:
-                self._labels["error"].setText(results_outcome.error_message)
+                self._error_banner.setText(results_outcome.error_message)
+                self._error_banner.setVisible(True)
                 return
             summary = results_outcome.value
             self._labels["flows"].setText(str(summary.flows_count))
@@ -348,7 +353,8 @@ class PcapAnalyzerPage(QWidget):
         self._labels["persistence"].setText(
             tr("confirmed") if snapshot.persistence_confirmed else tr("not_confirmed")
         )
-        self._labels["error"].setText(snapshot.error_message or tr("none"))
+        self._error_banner.setText(snapshot.error_message or "")
+        self._error_banner.setVisible(bool(snapshot.error_message))
         if snapshot.preparation is not None:
             self._format.setText(
                 f"{tr('format')}: {display_enum(snapshot.preparation.format)}; "
