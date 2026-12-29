@@ -747,5 +747,35 @@ def test_open_live_socket_builds_scapy_socket_for_device(monkeypatch):
         "scapy.arch.libpcap",
         SimpleNamespace(L2pcapListenSocket=factory),
     )
-    assert lsw._open_live_socket("GUID-адаптер") is sentinel
-    assert journal["iface"] == "GUID-адаптер"
+    assert lsw._open_live_socket("{GUID-адаптер}") is sentinel
+    assert journal["iface"] == r"\Device\NPF_{GUID-адаптер}"
+
+
+def test_open_live_socket_resolves_friendly_windows_name(monkeypatch):
+    journal: dict = {}
+    sentinel = FakeSocket()
+
+    def factory(*, iface):
+        journal["iface"] = iface
+        return sentinel
+
+    monkeypatch.setitem(
+        sys.modules,
+        "scapy.arch.libpcap",
+        SimpleNamespace(L2pcapListenSocket=factory),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "scapy.all",
+        SimpleNamespace(
+            conf=SimpleNamespace(
+                ifaces=SimpleNamespace(
+                    dev_from_name=lambda value: (
+                        r"\Device\NPF_{73335D0B-E778-4C95-86C5-2A56350BB517}"
+                    )
+                )
+            )
+        ),
+    )
+    assert lsw._open_live_socket("Ethernet") is sentinel
+    assert journal["iface"] == r"\Device\NPF_{73335D0B-E778-4C95-86C5-2A56350BB517}"

@@ -228,7 +228,24 @@ def _open_live_socket(device: str) -> "_LiveSocket":
     """
     from scapy.arch.libpcap import L2pcapListenSocket
 
-    return cast("_LiveSocket", L2pcapListenSocket(iface=device))
+    # ``get_windows_if_list`` exposes the stable Windows GUID, while Scapy's
+    # libpcap socket expects a friendly name or the NPF device path. Passing the
+    # bare GUID makes Npcap reject an otherwise valid adapter with
+    # ``Interface '{...}' not found`` before the pipeline can start.
+    pcap_device = device
+    if device.startswith("{") and device.endswith("}"):
+        pcap_device = rf"\Device\NPF_{device}"
+    else:
+        try:
+            from scapy.all import conf
+
+            pcap_device = str(conf.ifaces.dev_from_name(device))
+        except (ImportError, ValueError):
+            # Keep the original value so libpcap can produce its own explicit
+            # device error for unusual platform/test adapters.
+            pcap_device = device
+
+    return cast("_LiveSocket", L2pcapListenSocket(iface=pcap_device))
 
 
 def _if_type(row: "Mapping[str, object]") -> int:
