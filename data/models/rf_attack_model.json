@@ -1,0 +1,257 @@
+{
+  "model_version": "1.1.0-experimental",
+  "feature_names": [
+    "n_unique_dst",
+    "n_syn_only",
+    "n_dns_req",
+    "n_dns_uniq",
+    "n_new_flows",
+    "rate_bytes_per_s",
+    "r_baseline"
+  ],
+  "n_features": 7,
+  "experimental": true,
+  "algorithm": "RandomForestClassifier",
+  "algorithm_params": {
+    "n_estimators": 200,
+    "max_depth": 10,
+    "class_weight": "balanced",
+    "random_state": 42,
+    "n_jobs": -1
+  },
+  "trained_at": "2026-12-23T08:59:23.609388+00:00",
+  "dataset": {
+    "sources": [
+      {
+        "path": "data\\samples\\benign\\wireshark-http.cap",
+        "packets": 43,
+        "samples": 1,
+        "error": null
+      },
+      {
+        "path": "data\\samples\\benign\\zeek-quickstart.pcap",
+        "packets": 20,
+        "samples": 1,
+        "error": null
+      },
+      {
+        "path": "data\\samples\\protocols\\chargen-tcp.pcap",
+        "packets": 22,
+        "samples": 1,
+        "error": null
+      },
+      {
+        "path": "data\\samples\\protocols\\chargen-udp.pcap",
+        "packets": 2,
+        "samples": 1,
+        "error": null
+      },
+      {
+        "path": "data\\samples\\protocols\\dhcp.pcap",
+        "packets": 4,
+        "samples": 1,
+        "error": null
+      },
+      {
+        "path": "data\\samples\\protocols\\dhcp.pcapng",
+        "packets": 4,
+        "samples": 1,
+        "error": null
+      },
+      {
+        "path": "data\\samples\\protocols\\dns-icmp.pcapng",
+        "packets": 33,
+        "samples": 1,
+        "error": null
+      },
+      {
+        "path": "data\\samples\\protocols\\dns.cap",
+        "packets": 38,
+        "samples": 1,
+        "error": null
+      },
+      {
+        "path": "data\\samples\\protocols\\iperf3-udp.pcapng",
+        "packets": 314,
+        "samples": 2,
+        "error": null
+      },
+      {
+        "path": "data\\samples\\protocols\\ipv4frags.pcap",
+        "packets": 3,
+        "samples": 1,
+        "error": null
+      },
+      {
+        "path": "data\\samples\\protocols\\pcapng-example.pcapng",
+        "packets": 178,
+        "samples": 1,
+        "error": null
+      },
+      {
+        "path": "data\\samples\\protocols\\rsasnakeoil2.pcap",
+        "packets": 58,
+        "samples": 1,
+        "error": null
+      },
+      {
+        "path": "train-synthetic-port_scan-0",
+        "packets": 120,
+        "samples": 3,
+        "error": null
+      },
+      {
+        "path": "train-synthetic-port_scan-1",
+        "packets": 120,
+        "samples": 3,
+        "error": null
+      },
+      {
+        "path": "train-synthetic-port_scan-2",
+        "packets": 120,
+        "samples": 3,
+        "error": null
+      },
+      {
+        "path": "train-synthetic-port_scan-3",
+        "packets": 120,
+        "samples": 3,
+        "error": null
+      },
+      {
+        "path": "train-synthetic-port_scan-4",
+        "packets": 120,
+        "samples": 3,
+        "error": null
+      },
+      {
+        "path": "train-synthetic-port_scan-5",
+        "packets": 120,
+        "samples": 3,
+        "error": null
+      },
+      {
+        "path": "train-synthetic-syn_flood-0",
+        "packets": 300,
+        "samples": 8,
+        "error": null
+      },
+      {
+        "path": "train-synthetic-syn_flood-1",
+        "packets": 300,
+        "samples": 8,
+        "error": null
+      },
+      {
+        "path": "train-synthetic-syn_flood-2",
+        "packets": 300,
+        "samples": 8,
+        "error": null
+      },
+      {
+        "path": "train-synthetic-syn_flood-3",
+        "packets": 300,
+        "samples": 8,
+        "error": null
+      },
+      {
+        "path": "train-synthetic-normal-0",
+        "packets": 120,
+        "samples": 3,
+        "error": null
+      },
+      {
+        "path": "train-synthetic-normal-1",
+        "packets": 120,
+        "samples": 3,
+        "error": null
+      },
+      {
+        "path": "train-synthetic-normal-2",
+        "packets": 120,
+        "samples": 3,
+        "error": null
+      },
+      {
+        "path": "train-synthetic-normal-3",
+        "packets": 120,
+        "samples": 3,
+        "error": null
+      }
+    ],
+    "real_sessions": 12,
+    "synthetic_sessions": 14,
+    "n_samples": 75
+  },
+  "label_provenance": {
+    "note": "Боевая разметка атак отсутствует. Метки реальных PCAP — псевдо по срабатываниям пяти правил; синтетические сценарии помечены synthetic.",
+    "counts": {
+      "normal_real": 13,
+      "synthetic:normal": 12,
+      "synthetic:port_scan": 18,
+      "synthetic:syn_flood": 32
+    }
+  },
+  "split": {
+    "method": "GroupShuffleSplit",
+    "group_by": "pcap_session",
+    "test_size": 0.2,
+    "random_state": 42,
+    "train_samples": 59,
+    "test_samples": 16,
+    "train_groups": 20,
+    "test_groups": 6
+  },
+  "metrics": {
+    "test_samples": 16,
+    "precision_weighted": 1.0,
+    "recall_weighted": 1.0,
+    "f1_macro": 1.0,
+    "f1_weighted": 1.0,
+    "confusion_matrix": [
+      [
+        5,
+        0
+      ],
+      [
+        0,
+        11
+      ]
+    ],
+    "tp": 11,
+    "fp": 0,
+    "fn": 0,
+    "tn": 5,
+    "training_seconds": 0.258,
+    "inference_ms_per_sample": 1.7418
+  },
+  "comparison": {
+    "rule_based": {
+      "precision_weighted": 0.9107,
+      "recall_weighted": 0.875,
+      "f1_macro": 0.8667,
+      "f1_weighted": 0.8792
+    },
+    "random_forest": {
+      "precision_weighted": 1.0,
+      "recall_weighted": 1.0,
+      "f1_macro": 1.0,
+      "f1_weighted": 1.0
+    },
+    "hybrid": {
+      "precision_weighted": 1.0,
+      "recall_weighted": 1.0,
+      "f1_macro": 1.0,
+      "f1_weighted": 1.0
+    }
+  },
+  "feature_importances": {
+    "n_unique_dst": 0.1454,
+    "n_syn_only": 0.3907,
+    "n_dns_req": 0.0165,
+    "n_dns_uniq": 0.0086,
+    "n_new_flows": 0.3252,
+    "rate_bytes_per_s": 0.1135,
+    "r_baseline": 0.0
+  }
+}

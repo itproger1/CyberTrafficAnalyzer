@@ -19,6 +19,8 @@ RU: dict[str, str] = {
     "end_us": "конец (мкс)",
     "bucket_us": "интервал (мкс)",
     "apply": "Применить фильтры",
+    "refresh": "Обновить",
+    "refresh_hint": "Обновить данные, события и счётчики текущего раздела",
     "load_series": "Загрузить ряд",
     "previous": "Назад",
     "next": "Далее",
@@ -207,6 +209,19 @@ RU: dict[str, str] = {
     "capture_readiness": "Готовность захвата",
     "warnings": "Предупреждения",
     "errors": "Ошибки",
+    "version": "Версия",
+    "about": "Об авторе",
+    "about_hint": "Сведения о приложении и его версии",
+    "about_tagline": "Офлайн-платформа анализа сетевого трафика и обнаружения кибератак.",
+    "about_detection": (
+        "Обнаружение атак: классические правила и модель Random Forest; "
+        "режимы rule_based, ml_only и hybrid."
+    ),
+    "about_offline": (
+        "Приложение работает автономно: сеть, серверы и внешние API не используются, "
+        "результаты хранятся в локальном каталоге."
+    ),
+    "about_license": "Лицензия MIT.",
     "network_interfaces": "Сетевые интерфейсы и возможности",
     "capture_defaults": "Параметры захвата по умолчанию",
     "detection_rules": "Правила обнаружения",
@@ -269,6 +284,7 @@ RU: dict[str, str] = {
     "algorithm_matrix": "Матрица",
     "algorithm_string": "Строка",
     "algorithm_history": "История",
+    "algorithm_ml": "ML-детектор",
 }
 
 ENUM_RU: dict[str, str] = {
@@ -277,6 +293,7 @@ ENUM_RU: dict[str, str] = {
     "new": "Новое",
     "acknowledged": "Подтверждено",
     "closed": "Закрыто",
+    "info": "Информационный",
     "low": "Низкий",
     "medium": "Средний",
     "high": "Высокий",
@@ -324,6 +341,35 @@ ENUM_RU: dict[str, str] = {
     "pcapng": "PCAPNG",
 }
 
+#: Шкала уровней тяжести в порядке возрастания опасности.
+SEVERITY_ORDER: tuple[str, ...] = ("info", "low", "medium", "high", "critical")
+
+#: Обратный словарь шкалы тяжести: русская подпись -> машинное значение.
+#: Выведен из :data:`ENUM_RU`, чтобы подписи не существовали в двух местах.
+SEVERITY_RU: dict[str, str] = {ENUM_RU[name]: name for name in SEVERITY_ORDER}
+
+
+_SEVERITY_MACHINE: frozenset[str] = frozenset(SEVERITY_ORDER)
+
+
+def severity_machine_value(label: str) -> str | None:
+    """Возвращает машинное значение тяжести по подписи из таблицы.
+
+    Args:
+        label: Текст ячейки — русская подпись (:func:`display_enum`) либо
+            машинное значение, которое часть таблиц показывает без перевода.
+
+    Returns:
+        Машинное значение уровня (``info``, ``low``, ...) либо ``None``, если
+            подпись уровнем тяжести не является.
+    """
+    cleaned = label.strip()
+    mapped = SEVERITY_RU.get(cleaned)
+    if mapped is not None:
+        return mapped
+    lowered = cleaned.lower()
+    return lowered if lowered in _SEVERITY_MACHINE else None
+
 
 def tr(key: str, **values: Any) -> str:
     """Return a Russian UI string and preserve unknown technical keys safely."""
@@ -334,3 +380,25 @@ def display_enum(value: object) -> str:
     """Translate an enum/string value without changing its machine value."""
     raw = value.value if isinstance(value, Enum) else str(value)
     return ENUM_RU.get(raw, raw)
+
+
+def about_text(product_name: str, version: str) -> str:
+    """Собирает текст окна «Об авторе» из отображаемого имени и версии.
+
+    Args:
+        product_name: отображаемое название продукта.
+        version: номер версии из единственного источника времени выполнения.
+
+    Returns:
+        Готовый к показу многострочный текст без сторонних вызовов, чтобы его
+        содержание проверялось тестом без открытия модального окна.
+    """
+    return "\n\n".join(
+        (
+            f"{product_name} {version}",
+            tr("about_tagline"),
+            tr("about_detection"),
+            tr("about_offline"),
+            tr("about_license"),
+        )
+    )

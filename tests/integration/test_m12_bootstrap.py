@@ -94,6 +94,9 @@ def _build(tmp_path: Path) -> AppContainer:
             "CTA_EXPORT_DIR": str(tmp_path / "exports"),
             "CTA_LOG_FILE": str(tmp_path / "app.log"),
             "CTA_READ_TIMEOUT_MS": "10",
+            # Правила проверяются в базовом составе из пяти эвристик: загрузка
+            # ML-модели зависит от файла на диске и проверяется отдельными тестами.
+            "CTA_ML_ENABLED": "0",
         }
     )
 
@@ -180,6 +183,6 @@ def test_algorithm_laboratory_is_composed_through_bootstrap_without_replacement(
     try:
         page = container.shell_registry.create_page("08")
         assert isinstance(page, AlgorithmLaboratorySection)
-        assert len(page.views) == 5
+        assert len(page.views) == 6
     finally:
         assert container.shutdown().successful

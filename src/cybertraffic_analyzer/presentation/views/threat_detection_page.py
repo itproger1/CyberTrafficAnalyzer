@@ -114,6 +114,7 @@ class ThreatDetectionPage(QWidget):
             ),
             self._map_event,
             self,
+            severity_column=2,
         )
         self._table = QTableView(self)
         self._table.setModel(self._model)

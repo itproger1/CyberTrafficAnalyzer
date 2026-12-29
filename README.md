@@ -1,5 +1,7 @@
 # CyberTraffic Analyzer
 
+Version 1.2.0 — see [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md).
+
 CyberTraffic Analyzer is a Windows desktop application for local network-traffic
 analysis. It imports PCAP/PCAPNG files, can use Scapy/Npcap for optional live
 capture, persists analysis facts in SQLite, and presents flows, protocols,

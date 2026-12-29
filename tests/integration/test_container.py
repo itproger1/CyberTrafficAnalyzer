@@ -11,6 +11,7 @@ import logging
 import threading
 from contextlib import contextmanager
 from dataclasses import FrozenInstanceError
+from types import SimpleNamespace
 from typing import cast
 
 import pytest
@@ -159,6 +160,22 @@ def test_database_uses_settings_and_opens_before_persistence_factory(monkeypatch
     class RecordingFactory:
         def __init__(self, database):
             calls.append(("factory", database, database.is_open))
+
+        @contextmanager
+        def query_repositories(self):
+            # Сборка контейнера читает конфигурации правил на старте (ML-этап),
+            # поэтому заглушка обязана поддерживать порт фабрики запросов.
+            yield SimpleNamespace(rules=SimpleNamespace(load_all=lambda: ()))
+
+        @contextmanager
+        def writer_repositories(self):
+            # Сборка контейнера дозаполняет DETECTION_RULE (внешний ключ
+            # SECURITY_EVENT.rule_id), поэтому заглушка поддерживает и scope
+            # писателя: чтение, сохранение и коммит без реального хранилища.
+            yield SimpleNamespace(
+                rules=SimpleNamespace(load_all=lambda: (), save=lambda config: None),
+                commit=lambda: None,
+            )
 
     monkeypatch.setattr(container_module, "SqlitePersistenceFactory", RecordingFactory)
     data_dir = tmp_path / "configured-data"
@@ -373,7 +390,9 @@ def test_use_cases_share_single_history_instance(root_logger):
 def test_use_cases_write_through_the_injected_logger():
     logger = RecordingLogger()
 
-    container = build_container({}, logger=logger)
+    # ML отключён: сборка не читает data/models, и список вызовов детерминирован
+    # независимо от наличия обученной модели на диске.
+    container = build_container({"CTA_ML_ENABLED": "0"}, logger=logger)
     container.analyze_1d.execute(OneDimensionalRequest(values=(5, 10, 15, 7, 3)))
 
     assert logger.calls == [

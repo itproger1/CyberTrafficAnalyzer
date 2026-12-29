@@ -88,6 +88,7 @@ from cybertraffic_analyzer.domain.network.services.capture_service import (
     record_batch,
 )
 from cybertraffic_analyzer.domain.security.rules.models import RuleWindow
+from cybertraffic_analyzer.domain.traffic.entities.packet import NetworkPacket
 
 Clock: TypeAlias = Callable[[], int]
 """Источник системного времени, мкс UNIX (UTC): передаётся параметром, потому что
@@ -421,19 +422,22 @@ class ProcessingWorker:
         packets: list[PacketFact] = []
         new_flows: list[NewFlowFact] = []
         flow_updates: list[FlowUpdateFact] = []
+        decoded: list[NetworkPacket] = []
         for frame in batch:
             applied = self._apply(frame)
             if applied is None:
                 continue
             self._frames_decoded += 1
-            packet_fact, facts = applied
+            packet_fact, facts, packet = applied
             if packet_fact is not None:
                 packets.append(packet_fact)
             if facts.new_flow is not None:
                 new_flows.append(facts.new_flow)
             if facts.flow_update is not None:
                 flow_updates.append(facts.flow_update)
-        if not self._dispatch_detection(packets, new_flows, flow_updates):
+            if packet is not None:
+                decoded.append(packet)
+        if not self._dispatch_detection(packets, new_flows, flow_updates, decoded):
             return False
         self._sweep_due()
         if not self._flush_pending():
@@ -444,7 +448,9 @@ class ProcessingWorker:
             return self._progress(stats)
         return True
 
-    def _apply(self, frame: RawFrame) -> tuple[PacketFact | None, AggregationFacts] | None:
+    def _apply(
+        self, frame: RawFrame
+    ) -> tuple[PacketFact | None, AggregationFacts, NetworkPacket | None] | None:
         """Декодирует кадр и применяет полученный пакет к агрегату.
 
         Битый кадр (``decode`` вернул ``None``) и отказ декодера — штатные
@@ -463,10 +469,11 @@ class ProcessingWorker:
             frame: кадр из Q1.
 
         Returns:
-            ``None`` — кадр не дал пакета (состояния S1/S2 AD-6); иначе пару
-            «факт пакета, факты применения». У пропущенного из-за ошибки
-            агрегатора пакета фактов нет — пару составляет ``None`` и пустой
-            :class:`AggregationFacts` (кадр при этом пакет дал, состояние S3).
+            ``None`` — кадр не дал пакета (состояния S1/S2 AD-6); иначе тройку
+            «факт пакета, факты применения, декодированный пакет». У пропущенного
+            из-за ошибки агрегатора пакета фактов нет — тройку составляют
+            ``None``, пустой :class:`AggregationFacts` и ``None`` (кадр при этом
+            пакет дал, состояние S3).
         """
         try:
             packet = self._decoder.decode(frame)
@@ -493,7 +500,7 @@ class ProcessingWorker:
                 flow=exc.flow_id,
                 seq=exc.packet_seq,
             )
-            return None, AggregationFacts()
+            return None, AggregationFacts(), None
         except DomainError as exc:
             self._logger.error(
                 "Агрегатор отклонил пакет и пропустил его",
@@ -501,7 +508,7 @@ class ProcessingWorker:
                 seq=packet.seq,
                 error=str(exc),
             )
-            return None, AggregationFacts()
+            return None, AggregationFacts(), None
         packet_fact = PacketFact(
             captured_at_us=packet.captured_at_us,
             src_addr=packet.src_addr,
@@ -510,13 +517,14 @@ class ProcessingWorker:
             byte_count=packet.wire_bytes,
             dns_query_name=packet.dns_query_name,
         )
-        return packet_fact, facts
+        return packet_fact, facts, packet
 
     def _dispatch_detection(
         self,
         packets: Sequence[PacketFact],
         new_flows: Sequence[NewFlowFact],
         flow_updates: Sequence[FlowUpdateFact],
+        decoded: Sequence[NetworkPacket],
     ) -> bool:
         """Передаёт текущий batch в legacy sink или Worker-owned Engine.
 
@@ -525,10 +533,16 @@ class ProcessingWorker:
         покидает Worker, а каждое ``DetectionEmission`` сразу поступает в
         существующий bounded Q2 через тот же backpressure budget.
 
+        Батч дополняется полными сущностями: активными потоками агрегатора и
+        декодированными пакетами батча — production-окнам правил и ML-инференсу
+        нужны поля, которых нет в фактах (``synack_seen``, ``session_id``
+        пакета, полный ``FlowKey``).
+
         Args:
             packets: факты пакетов батча в порядке обработки.
             new_flows: факты новых потоков батча в порядке пакетов.
             flow_updates: факты переходов ``synack_seen`` в порядке пакетов.
+            decoded: декодированные пакеты батча в том же порядке.
 
         Returns:
             ``False`` только если emission-команда не принята Q2.
@@ -541,6 +555,8 @@ class ProcessingWorker:
             packets=tuple(packets),
             new_flows=tuple(new_flows),
             flow_updates=tuple(flow_updates),
+            flows=self._aggregator.active_flows,
+            decoded_packets=tuple(decoded),
         )
         engine = self._detection_engine
         if engine is not None:

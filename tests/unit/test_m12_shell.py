@@ -56,7 +56,7 @@ def qapp() -> QApplication:
 
 @pytest.fixture
 def laboratory_controller() -> AnalysisController:
-    """Build the unchanged controller consumed by the existing five views."""
+    """Build the unchanged controller consumed by the existing laboratory views."""
     logger = _SilentLogger()
     history = OperationHistory()
     return AnalysisController(
@@ -120,10 +120,17 @@ def test_placeholder_has_truthful_unavailable_state(
 def test_algorithm_laboratory_composes_only_existing_views(
     qapp: QApplication, laboratory_controller: AnalysisController
 ) -> None:
-    """Section 08 wraps the five existing views without replacing their classes."""
+    """Section 08 wraps the six existing views without replacing their classes."""
     section = AlgorithmLaboratorySection(laboratory_controller)
 
-    assert set(section.views) == {"dashboard", "array-1d", "array-2d", "string", "history"}
+    assert set(section.views) == {
+        "dashboard",
+        "array-1d",
+        "array-2d",
+        "string",
+        "history",
+        "ml_intelligence",
+    }
     assert isinstance(section.views["dashboard"], DashboardView)
     assert isinstance(section.views["array-1d"], ArrayView)
     assert isinstance(section.views["array-2d"], MatrixView)

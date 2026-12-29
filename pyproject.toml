@@ -1,6 +1,6 @@
 [project]
 name = "cybertraffic-analyzer"
-version = "1.0.0"
+version = "1.2.0"
 description = "CyberTraffic Analyzer — учебная система обнаружения кибератак на основе анализа числовых последовательностей, массивов и строк"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -8,6 +8,8 @@ license = { text = "MIT" }
 dependencies = [
     "PySide6>=6.6",
     "scapy>=2.6,<2.7",
+    "scikit-learn>=1.9",
+    "numpy>=1.26",
 ]
 
 [project.optional-dependencies]
@@ -84,4 +86,10 @@ ignore_missing_imports = true
 # используется только в infrastructure/capture (CONTRACT §11).
 [[tool.mypy.overrides]]
 module = ["scapy.*"]
+ignore_missing_imports = true
+
+# Joblib не покрывает PEP 561; sklearn/scipy типизированы частично — строгая
+# проверка их внутренностей не требуется, ML-адаптеры изолированы в infrastructure.
+[[tool.mypy.overrides]]
+module = ["sklearn.*", "joblib.*", "scipy.*"]
 ignore_missing_imports = true

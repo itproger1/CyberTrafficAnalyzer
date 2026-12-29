@@ -157,6 +157,7 @@ class OverviewPage(QWidget):
             ("ID события", "Правило", "Критичность", "Обнаружено", "Статус"),
             self._map_event,
             self,
+            severity_column=2,
         )
         self._recent_table = QTableView(events_panel)
         self._recent_table.setModel(self._recent_model)

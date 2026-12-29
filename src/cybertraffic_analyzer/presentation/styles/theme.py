@@ -39,6 +39,7 @@ COLORS: dict[str, str] = {
     "warn": "#D7A64A",
     "error": "#D95C5C",
     "critical": "#A83D4B",
+    "severity_info": "#6E86A8",
     "severity_low": "#43C7D9",
     "severity_medium": "#D7A64A",
     "severity_high": "#D8844A",
@@ -141,6 +142,43 @@ def font_size(name: str) -> str:
         Строка вида ``"14px"``.
     """
     return f"{int(FONTS[name])}px"
+
+
+#: Шкала уровней тяжести: машинное значение -> имя цвета из :data:`COLORS`.
+#: Порядок соответствует возрастанию опасности: info, low, medium, high, critical.
+SEVERITY_COLOR_NAMES: dict[str, str] = {
+    "info": "severity_info",
+    "low": "severity_low",
+    "medium": "severity_medium",
+    "high": "severity_high",
+    "critical": "severity_critical",
+}
+
+
+def severity_color_name(value: str) -> str | None:
+    """Возвращает имя цвета палитры для уровня тяжести.
+
+    Args:
+        value: машинное значение уровня тяжести; регистр и пробелы не значимы.
+
+    Returns:
+        Ключ :data:`COLORS` либо ``None``, если уровня нет в шкале: цвет не
+        подбирается «на глаз» и остаётся стандартным цветом текста.
+    """
+    return SEVERITY_COLOR_NAMES.get(value.strip().lower())
+
+
+def severity_color(value: str) -> str | None:
+    """Возвращает цвет палитры для уровня тяжести.
+
+    Args:
+        value: машинное значение уровня тяжести.
+
+    Returns:
+        Шестнадцатеричное значение цвета либо ``None`` для неизвестного уровня.
+    """
+    name = severity_color_name(value)
+    return None if name is None else COLORS[name]
 
 
 def _rule(selector: str, declarations: dict[str, str]) -> str:
@@ -281,6 +319,10 @@ def _base_rules() -> list[str]:
         _rule(
             "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal",
             {"width": "0px", "background": "none"},
+        ),
+        _rule(
+            "QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover",
+            {"background": color("accent_dim")},
         ),
     ]
 
@@ -687,6 +729,10 @@ def _surface_rules() -> list[str]:
             },
         ),
         _rule(
+            "QLabel[severity='info']",
+            {"color": color("severity_info")},
+        ),
+        _rule(
             "QLabel[severity='low']",
             {"color": color("severity_low")},
         ),
@@ -748,7 +794,7 @@ def _field_rules() -> list[str]:
             {"border": f"1px solid {color('error')}"},
         ),
         _rule(
-            "QLineEdit:disabled, QPlainTextEdit:disabled, QComboBox:disabled",
+            "QLineEdit:disabled, QPlainTextEdit:disabled, QTextEdit:disabled, QComboBox:disabled",
             {"color": color("disabled"), "background-color": color("surface")},
         ),
         _rule(
@@ -842,6 +888,10 @@ def _table_rules() -> list[str]:
             {"padding": px("xs"), "border": "none"},
         ),
         _rule(
+            "QTableView::item:hover, QTableWidget::item:hover",
+            {"background-color": color("hover")},
+        ),
+        _rule(
             "QTableView::item:selected, QTableWidget::item:selected",
             {"background-color": color("accent_dim"), "color": color("text")},
         ),
@@ -866,6 +916,55 @@ def _table_rules() -> list[str]:
     ]
 
 
+def _tab_rules() -> list[str]:
+    """Возвращает правила вкладок (лаборатория алгоритмов).
+
+    Без них ``QTabWidget`` остаётся в светлой системной отделке Fusion и
+    выбивается из тёмной темы оболочки.
+    """
+    return [
+        _rule(
+            "QTabWidget::pane",
+            {
+                "background-color": color("surface"),
+                "border": f"1px solid {color('border')}",
+                "border-radius": radius("md"),
+                "top": f"-{px('sm')}",
+            },
+        ),
+        _rule(
+            "QTabBar::tab",
+            {
+                "background-color": color("surface_alt"),
+                "color": color("text_muted"),
+                "font-family": str(FONTS["family"]),
+                "font-size": font_size("size_sm"),
+                "font-weight": str(FONTS["weight_medium"]),
+                "padding": f"{px('sm')} {px('lg')}",
+                "border": f"1px solid {color('border')}",
+                "border-top-left-radius": radius("sm"),
+                "border-top-right-radius": radius("sm"),
+            },
+        ),
+        _rule(
+            "QTabBar::tab:hover",
+            {"background-color": color("hover"), "color": color("text")},
+        ),
+        _rule(
+            "QTabBar::tab:selected",
+            {
+                "background-color": color("panel"),
+                "color": color("accent"),
+                "border-bottom": f"2px solid {color('accent')}",
+            },
+        ),
+        _rule(
+            "QTabBar::tab:disabled",
+            {"color": color("disabled"), "background-color": color("surface")},
+        ),
+    ]
+
+
 def build_stylesheet() -> str:
     """Собирает полную таблицу стилей приложения.
 
@@ -880,5 +979,6 @@ def build_stylesheet() -> str:
         *_field_rules(),
         *_button_rules(),
         *_table_rules(),
+        *_tab_rules(),
     ]
     return "\n".join(rules)

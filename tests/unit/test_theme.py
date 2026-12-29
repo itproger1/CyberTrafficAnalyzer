@@ -214,3 +214,98 @@ def test_stylesheet_is_deterministic():
 def test_public_tokens_have_no_placeholder_text():
     assert "TODO" not in THEME_SOURCE
     assert "NotImplementedError" not in THEME_SOURCE
+
+
+RULE_PATTERN = re.compile(r"^([^\n{]+) \{\n(?P<body>.*?)\n\}$", re.MULTILINE | re.DOTALL)
+
+SEVERITY_LEVELS = ("info", "low", "medium", "high", "critical")
+
+
+def _stylesheet_rules():
+    """Разбирает таблицу стилей на пары «селектор — тело правила»."""
+    return tuple(
+        (match.group(1).strip(), match.group("body"))
+        for match in RULE_PATTERN.finditer(theme.build_stylesheet())
+    )
+
+
+@pytest.mark.parametrize("level", SEVERITY_LEVELS)
+def test_severity_scale_maps_level_to_palette_color(level):
+    assert theme.SEVERITY_COLOR_NAMES[level] == f"severity_{level}"
+    assert theme.severity_color(level) == theme.COLORS[f"severity_{level}"]
+
+
+def test_severity_scale_is_ordered_and_distinct():
+    assert tuple(theme.SEVERITY_COLOR_NAMES) == SEVERITY_LEVELS
+    colors = {theme.severity_color(level) for level in SEVERITY_LEVELS}
+    assert len(colors) == len(SEVERITY_LEVELS)
+
+
+@pytest.mark.parametrize("level", SEVERITY_LEVELS)
+def test_stylesheet_colors_labels_per_severity(level):
+    assert f"QLabel[severity='{level}']" in theme.build_stylesheet()
+
+
+def test_severity_helpers_ignore_case_and_padding():
+    assert theme.severity_color("  HIGH ") == theme.COLORS["severity_high"]
+    assert theme.severity_color_name("Critical") == "severity_critical"
+
+
+@pytest.mark.parametrize("unknown", ["", "infomation", "средний", "none"])
+def test_severity_helpers_return_none_for_unknown_level(unknown):
+    assert theme.severity_color_name(unknown) is None
+    assert theme.severity_color(unknown) is None
+
+
+def test_severity_palette_colors_exist():
+    for name in theme.SEVERITY_COLOR_NAMES.values():
+        assert HEX_PATTERN.match(theme.COLORS[name]), name
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [
+        "QTabWidget::pane",
+        "QTabBar::tab",
+        "QTabBar::tab:hover",
+        "QTabBar::tab:selected",
+        "QTabBar::tab:disabled",
+        "QTableView::item:hover, QTableWidget::item:hover",
+        "QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover",
+    ],
+)
+def test_stylesheet_covers_states_added_for_dark_theme(selector):
+    assert selector in theme.build_stylesheet()
+
+
+def test_item_hover_is_declared_before_selected():
+    """Hover объявлен раньше `:selected`, иначе подсветка выделения теряется."""
+    normalized = [selector.replace(" ", "") for selector, _ in _stylesheet_rules()]
+    hover = normalized.index("QTableView::item:hover,QTableWidget::item:hover")
+    selected = normalized.index("QTableView::item:selected,QTableWidget::item:selected")
+    assert hover < selected
+
+
+def test_plain_item_rule_does_not_declare_text_color():
+    """Цвет ячейки отдаётся делегату: `color` в `::item` переопределил бы его."""
+    offenders = []
+    for selector, body in _stylesheet_rules():
+        parts = [part.strip() for part in selector.split(",")]
+        plain_item = [part for part in parts if part.endswith("::item")]
+        if not plain_item or len(plain_item) != len(parts):
+            continue
+        for declaration in body.splitlines():
+            property_name = declaration.split(":", 1)[0].strip()
+            if property_name == "color":
+                offenders.append(selector)
+    assert offenders == []
+
+
+def test_every_rule_body_is_non_empty_and_terminated():
+    """Тело каждого правила непустое, а объявление завершено точкой с запятой."""
+    rules = _stylesheet_rules()
+    assert rules
+    for selector, body in rules:
+        assert body.strip(), selector
+        for declaration in body.splitlines():
+            assert declaration.endswith(";"), f"{selector}: {declaration}"

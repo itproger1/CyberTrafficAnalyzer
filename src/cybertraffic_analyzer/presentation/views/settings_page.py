@@ -6,6 +6,7 @@ from typing import cast
 
 from PySide6.QtWidgets import QLabel, QTableView, QVBoxLayout, QWidget
 
+from cybertraffic_analyzer import __version__
 from cybertraffic_analyzer.presentation.components.page_state import PageState, PageStatus
 from cybertraffic_analyzer.presentation.components.paged_table_model import PagedTableModel
 from cybertraffic_analyzer.presentation.components.query_executor import QueryExecutor
@@ -77,6 +78,7 @@ class SettingsPage(QWidget):
             ("Правило", "Название", "Уровень", "Включено", "Окно", "Порог", "Пауза", "Параметры"),
             self._map_rule,
             self,
+            severity_column=2,
         )
         rules.setModel(self._rules_model)
 
@@ -156,6 +158,7 @@ class SettingsPage(QWidget):
                 (tr("capture_readiness"), display_enum(_state(view.capture_ready))),
                 (tr("warnings"), " | ".join(view.warnings) or tr("none")),
                 (tr("errors"), " | ".join(view.errors) or tr("none")),
+                (tr("version"), __version__),
             )
         )
         self._interfaces_model.set_rows(view.interfaces)
