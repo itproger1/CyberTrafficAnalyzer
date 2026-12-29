@@ -31,6 +31,7 @@ from cybertraffic_analyzer.application.dto.capture_dto import (
     PcapImportSnapshot,
     PcapImportState,
     PcapPreparation,
+    PcapProgressKind,
 )
 from cybertraffic_analyzer.application.dto.detection_dto import (
     AcknowledgeEventCommand,
@@ -465,12 +466,23 @@ class _ContainerPcapImportLifecycle(PcapImportLifecyclePort):
                     except Exception as error:
                         self._state = PcapImportState.FAILED
                         self._error_message = self._error_text(error)
+            # Доля файла подтверждена только у COMPLETED: по своему определению
+            # это «источник исчерпан, drain выполнен, финальный COMMIT
+            # подтверждён», то есть прочитан весь файл. Остальные исходы
+            # исчерпания не доказывают, а оценка в процентах была бы показом
+            # статистики, которую никто не считал.
+            percent = 100 if self._state is PcapImportState.COMPLETED else None
+            kind = (
+                PcapProgressKind.PERCENT if percent is not None else PcapProgressKind.INDETERMINATE
+            )
             return PcapImportSnapshot(
                 state=self._state,
                 path=self._path,
                 session_id=self._session_id,
                 preparation=self._preparation,
                 packets_processed=self._packets_processed,
+                progress_kind=kind,
+                progress_percent=percent,
                 persistence_confirmed=self._persistence_confirmed,
                 error_message=self._error_message,
             )
@@ -480,15 +492,40 @@ class _ContainerPcapImportLifecycle(PcapImportLifecyclePort):
         if report.status is ShutdownStatus.COMPLETED:
             self._state = PcapImportState.COMPLETED
             self._persistence_confirmed = True
-            self._error_message = None
+            self._error_message = self._loss_text(report, "Импорт завершён с потерями")
         elif report.status is ShutdownStatus.CANCELLED:
             self._state = PcapImportState.STOPPED
             self._persistence_confirmed = True
-            self._error_message = report.detail
+            self._error_message = self._loss_text(report, "Импорт остановлен с потерями")
         else:
             self._state = PcapImportState.FAILED
             self._persistence_confirmed = False
             self._error_message = report.detail or report.status.value
+
+    @staticmethod
+    def _loss_text(report: ShutdownReport, prefix: str) -> str | None:
+        """Возвращает русское сообщение о потерях или ``None``, если потерь нет.
+
+        ``COMPLETED`` подтверждает лишь что стадии завершились и финальный COMMIT
+        принят писателем, а не что данные рассчитаны: счётчики терминала AD-6
+        обязаны дойти до интерфейса, иначе импорт, в котором не декодировался ни
+        один кадр, выглядит успешным с пустыми таблицами.
+        """
+        losses: list[str] = []
+        if report.frames_not_delivered:
+            losses.append(f"не передано кадров: {report.frames_not_delivered}")
+        if report.frames_not_decoded:
+            losses.append(f"не декодировано кадров: {report.frames_not_decoded}")
+        if report.flows_not_persisted:
+            losses.append(f"не записано потоков: {report.flows_not_persisted}")
+        if report.events_not_written:
+            losses.append(f"не записано событий: {report.events_not_written}")
+        if not losses:
+            return report.detail
+        message = f"{prefix}: {'; '.join(losses)}"
+        if report.detail:
+            message = f"{message}. {report.detail}"
+        return message
 
     @staticmethod
     def _error_text(error: Exception) -> str:

@@ -253,6 +253,7 @@ class CapturePipeline:
                 report = ShutdownReport(
                     ShutdownStatus.INCOMPLETE_TIMEOUT,
                     frames_not_decoded=snapshot.frames_not_decoded + self._frames.qsize(),
+                    frames_not_delivered=self._reader.frames_not_delivered,
                     flows_not_persisted=ledger.flows_not_persisted,
                     events_not_written=ledger.events_not_written,
                     detail=self._timeout_detail(ledger),
@@ -293,6 +294,7 @@ class CapturePipeline:
         report = ShutdownReport(
             status,
             frames_not_decoded=snapshot.frames_not_decoded,
+            frames_not_delivered=self._reader.frames_not_delivered,
             flows_not_persisted=snapshot.flows_not_persisted,
             events_not_written=snapshot.events_not_written,
             detail=detail,

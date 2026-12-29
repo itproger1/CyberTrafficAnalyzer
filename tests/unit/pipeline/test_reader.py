@@ -454,6 +454,7 @@ def test_cancellation_stops_the_reader_without_deadlock():
     assert report.cause is StopCause.CANCELLED
     assert report.detail == "отменено пользователем"
     assert (report.frames_delivered, report.frames_not_delivered) == (1, 2)
+    assert harness.reader.frames_not_delivered == 2
     assert harness.source.close_calls == 1
 
 

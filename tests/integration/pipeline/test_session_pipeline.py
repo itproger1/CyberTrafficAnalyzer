@@ -667,6 +667,10 @@ def test_cancel_and_shutdown_timeout_are_reported_without_false_success(tmp_path
     source.release_read.set()
     report = pipeline.shutdown()
     assert report.status is ShutdownStatus.CANCELLED
+    # Кадр отдан источником уже после остановки, поэтому в Q1 он не попал. В снимке
+    # конвейера поля под такую потерю нет, и без счётчика читателя отмена молча
+    # «съела» бы кадр: отчёт обязан назвать его явно.
+    assert report.frames_not_delivered == 1
     assert pipeline._writer is not None and pipeline._writer.terminal_committed
     database.close()
 

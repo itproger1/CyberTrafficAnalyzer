@@ -79,12 +79,34 @@ _LINKTYPE_MAP: Final[dict[int, LinkLayer]] = {
     101: LinkLayer.RAW_IP,
     108: LinkLayer.LOOPBACK,
     113: LinkLayer.LINUX_SLL,
+    # LINKTYPE_IPV4/LINKTYPE_IPV6 — «голый» IP без канального заголовка; без них
+    # захват с raw-интерфейса давал бы UNKNOWN и декодер отбраковывал бы каждый кадр.
+    228: LinkLayer.RAW_IP,
+    229: LinkLayer.RAW_IP,
 }
 
 
 def _link_layer(code: int) -> LinkLayer:
     """Маппит LINKTYPE-код на доменный :class:`LinkLayer` (неизвестный — UNKNOWN)."""
     return _LINKTYPE_MAP.get(code, LinkLayer.UNKNOWN)
+
+
+_IF_TYPE_SOFTWARE_LOOPBACK: Final[int] = 24
+_IF_TYPE_TUNNEL: Final[int] = 131
+"""Значения IANA ``ifType`` из поля ``type`` записи перечисления scapy."""
+
+_NDIS_BINDING_SUFFIX: Final[str] = "-0000"
+"""Суффикс экземпляра привязки NDIS — его добавляют имена фильтров-обёрток."""
+
+_PSEUDO_ADAPTER_MARKERS: Final[tuple[str, ...]] = (
+    "lightweight filter",
+    "ndis 6 filter",
+    "packet scheduler",
+    "virtual switch extension filter",
+    "wan miniport",
+    "kernel debug network adapter",
+)
+"""Подстроки (casefold), однозначно помечающие служебную запись, а не адаптер."""
 
 
 def _require_windows() -> None:
@@ -209,17 +231,74 @@ def _open_live_socket(device: str) -> "_LiveSocket":
     return cast("_LiveSocket", L2pcapListenSocket(iface=device))
 
 
-def available_interfaces() -> tuple[NetworkInterface, ...]:
-    """Перечисляет системные сетевые интерфейсы Windows.
+def _if_type(row: "Mapping[str, object]") -> int:
+    """Читает IANA ``ifType`` системной записи (отсутствует или не целое — 0)."""
+    value = row.get("type")
+    if isinstance(value, bool) or not isinstance(value, int):
+        return 0
+    return value
 
-    Работает и без Npcap: Scapy получает записи через Windows
-    ``GetAdaptersAddresses``. Этот API не подтверждает готовность интерфейса к
-    захвату, поэтому ``is_up`` консервативно остаётся ``False``. Адреса с зоной
-    видимости и иные, которые не примет доменный валидатор, отбрасываются, не
-    роняя перечисление.
+
+def _is_pseudo_adapter(name: str, description: str, if_type: int, has_address: bool) -> bool:
+    """Определяет служебную запись, на которой захват невозможен.
+
+    ``GetAdaptersAddresses`` отдаёт фильтры-обёртки NDIS, WAN Miniport'ы и
+    туннельные адаптеры наравне с реальными адаптерами; открыть на них кольцо
+    захвата нельзя, а в списке они выглядят как «ещё один интерфейс» и
+    перекрывают пользователю настоящий адаптер. Суффикс экземпляра привязки
+    ``-0000`` учитывается только при отсутствии адреса, чтобы не скрыть реальный
+    адаптер, который ещё не получил адрес.
+
+    Args:
+        name: дружественное имя интерфейса.
+        description: описание адаптера.
+        if_type: IANA ``ifType`` записи.
+        has_address: назначен ли хотя бы один валидный адрес.
 
     Returns:
-        Кортеж интерфейсов, отсортированный по идентификатору.
+        ``True`` для служебной записи, которую не нужно показывать.
+    """
+    if if_type == _IF_TYPE_TUNNEL:
+        return True
+
+    haystack = f"{name} {description}".casefold()
+    if any(marker in haystack for marker in _PSEUDO_ADAPTER_MARKERS):
+        return True
+
+    return not has_address and haystack.endswith(_NDIS_BINDING_SUFFIX)
+
+
+def _selection_key(item: NetworkInterface) -> tuple[int, str, str]:
+    """Ключ порядка предложения интерфейса пользователю.
+
+    Ранг 0 — рабочий непетлевой интерфейс, 1 — рабочий петлевой, 2 — без
+    назначенного адреса. Внутри ранга сортировка по имени, а не по GUID:
+    идентификатор — служебный GUID вида ``{8E7E...}``, который ничего не
+    говорит человеку и делает порядок произвольным.
+    """
+    if item.is_up and not item.is_loopback:
+        rank = 0
+    elif item.is_up:
+        rank = 1
+    else:
+        rank = 2
+    return (rank, item.name.casefold(), item.id)
+
+
+def available_interfaces() -> tuple[NetworkInterface, ...]:
+    """Перечисляет интерфейсы Windows, которые можно предложить для захвата.
+
+    Работает и без Npcap: Scapy получает записи через Windows
+    ``GetAdaptersAddresses``. Служебные записи (фильтры NDIS, WAN Miniport'ы,
+    туннели) отсекаются. ``is_up`` выводится из наличия назначенного адреса:
+    это признак работающего сетевого стека, но не подтверждение готовности к
+    захвату — её подтверждает только успешно открытый :class:`WindowsLiveSource`
+    (без Npcap он обязан возразиться). Адреса с зоной видимости и иные, которые
+    не примет доменный валидатор, отбрасываются, не роняя перечисление.
+
+    Returns:
+        Кортеж интерфейсов: сначала рабочие непетлевые, затем рабочие
+        петлевые, после них — без адреса; внутри группы — по имени и id.
 
     Raises:
         PlatformCapabilityError: платформа не Windows либо scapy недоступен.
@@ -253,17 +332,24 @@ def available_interfaces() -> tuple[NetworkInterface, ...]:
                 if _is_ip_text(address):
                     addresses.append(address)
 
+        if_type = _if_type(row)
+        if _is_pseudo_adapter(name, description, if_type, bool(addresses)):
+            continue
+
         interfaces.append(
             NetworkInterface(
                 id=identifier,
                 name=name,
                 description=description,
-                is_loopback="loopback" in f"{name} {description}".casefold(),
-                is_up=False,
+                is_loopback=(
+                    "loopback" in f"{name} {description}".casefold()
+                    or if_type == _IF_TYPE_SOFTWARE_LOOPBACK
+                ),
+                is_up=bool(addresses),
                 addresses=tuple(addresses),
             )
         )
-    return tuple(sorted(interfaces, key=lambda item: item.id))
+    return tuple(sorted(interfaces, key=_selection_key))
 
 
 class _PcapEndpoint(Protocol):

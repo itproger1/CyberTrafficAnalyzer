@@ -87,9 +87,16 @@ class ShutdownReport:
     позволяют показать пользователю «остановлено, N кадров не записано» вместо
     ложного «готово».
 
+    Счётчики не смешиваются: кадр, не переданный из источника в Q1, — это
+    потеря читателя, а не рабочего потока; сводить их в одно число означало бы
+    прятать, на какой стадии оборвалась обработка.
+
     Attributes:
         status: исход остановки.
         frames_not_decoded: кадров не дошло до декодирования (терминал AD-6).
+        frames_not_delivered: кадров получено от источника, но не передано в Q1
+            из-за остановки (счётчик читателя; в снимке конвейера поля под ним
+            нет, и без него остановка «съедает» кадры молча).
         flows_not_persisted: flow-данных не дошло до COMMIT (терминал AD-6).
         events_not_written: событий не дошло до COMMIT (терминал AD-6).
         detail: русское пояснение; при ``INCOMPLETE_TIMEOUT`` и ``FAILED``
@@ -98,6 +105,7 @@ class ShutdownReport:
 
     status: ShutdownStatus
     frames_not_decoded: int = 0
+    frames_not_delivered: int = 0
     flows_not_persisted: int = 0
     events_not_written: int = 0
     detail: str | None = None
@@ -109,7 +117,12 @@ class ShutdownReport:
             ValueError: любой счётчик отрицателен либо ``detail`` — пустая
                 строка.
         """
-        for name in ("frames_not_decoded", "flows_not_persisted", "events_not_written"):
+        for name in (
+            "frames_not_decoded",
+            "frames_not_delivered",
+            "flows_not_persisted",
+            "events_not_written",
+        ):
             value: int = getattr(self, name)
             if value < 0:
                 raise ValueError(f"Счётчик {name} не может быть отрицательным, получено {value}")

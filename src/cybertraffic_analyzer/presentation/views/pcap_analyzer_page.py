@@ -20,6 +20,7 @@ from cybertraffic_analyzer.application.dto.capture_dto import (
     PcapImportSnapshot,
     PcapImportState,
     PcapPreparation,
+    PcapProgressKind,
 )
 from cybertraffic_analyzer.application.pipeline.pipeline_errors import (
     SessionStartResult,
@@ -157,6 +158,7 @@ class PcapAnalyzerPage(QWidget):
             self._labels[key].setText(tr("unavailable"))
         self._path.setText(f"{tr('file')}: {selected}")
         self._format.setText(f"{tr('format')}: подготовка…")
+        self._progress.setVisible(True)
         self._progress.setRange(0, 0)
         self._progress_text.setText(tr("indeterminate_progress"))
         self._status.setText(tr("preparing_file"))
@@ -292,13 +294,7 @@ class PcapAnalyzerPage(QWidget):
                 f"размер: {snapshot.preparation.file_bytes} байт"
             )
             self._sha256.setText(f"SHA-256: {snapshot.preparation.file_sha256}")
-        if snapshot.state in (PcapImportState.PREPARING, PcapImportState.RUNNING):
-            self._progress.setRange(0, 0)
-            self._progress_text.setText(tr("indeterminate_progress"))
-        else:
-            self._progress.setRange(0, 1)
-            self._progress.setValue(0)
-            self._progress_text.setText(tr("unknown_progress"))
+        self._render_progress(snapshot)
         self._status.setText(display_enum(snapshot.state))
         if (
             snapshot.persistence_confirmed
@@ -306,6 +302,42 @@ class PcapAnalyzerPage(QWidget):
             and self._results_requested != snapshot.session_id
         ):
             self._request_results(snapshot.session_id)
+
+    def _render_progress(self, snapshot: PcapImportSnapshot) -> None:
+        """Draw the bar only from data the lifecycle actually proved.
+
+        An empty 0-of-1 scale reads as "0 %" and a busy scale reads as "still
+        running", so an import whose fraction of the file was never measured
+        shows counters as text instead of a scale nobody computed.
+        """
+        percent = snapshot.progress_percent
+        if snapshot.progress_kind is PcapProgressKind.PERCENT and percent is not None:
+            self._progress.setVisible(True)
+            self._progress.setRange(0, 100)
+            self._progress.setValue(percent)
+            self._progress_text.setText(tr("import_progress_complete"))
+            return
+        frames = snapshot.packets_processed
+        preparation = snapshot.preparation
+        if snapshot.state in (PcapImportState.PREPARING, PcapImportState.RUNNING):
+            self._progress.setVisible(True)
+            self._progress.setRange(0, 0)
+            if frames is None or preparation is None:
+                self._progress_text.setText(tr("indeterminate_progress"))
+            else:
+                self._progress_text.setText(
+                    tr(
+                        "import_progress_running",
+                        frames=frames,
+                        file_bytes=preparation.file_bytes,
+                    )
+                )
+            return
+        self._progress.setVisible(False)
+        if frames is None:
+            self._progress_text.setText(tr("import_progress_not_started"))
+        else:
+            self._progress_text.setText(tr("import_progress_stopped", frames=frames))
 
     def _request_results(self, session_id: str) -> None:
         """Submit one bounded readback for a confirmed persisted session."""

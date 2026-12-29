@@ -40,6 +40,7 @@ class LiveMonitorPage(QWidget):
         self._controller = controller
         self._previous_snapshot: LiveMonitorSnapshot | None = None
         self._interfaces_loaded = False
+        self._diagnostic: str | None = None
         self._labels: dict[str, QLabel] = {}
 
         title = PageHeader(
@@ -130,18 +131,39 @@ class LiveMonitorPage(QWidget):
         if isinstance(interface_id, str):
             self._controller.query_capabilities(interface_id)
 
+    def _set_status(self, text: str) -> None:
+        """Показывает служебный статус, не перекрывая активную диагностику.
+
+        Плановое обновление каждые ``REFRESH_INTERVAL_MS`` перерисовывает экран,
+        поэтому обычное «Статус обновлён» не имеет права затирать причину отказа,
+        которую пользователь ещё не видел.
+        """
+        if self._diagnostic is None:
+            self._status.setText(text)
+
+    def _set_diagnostic(self, text: str) -> None:
+        """Показывает диагностику и держит её до следующего действия пользователя."""
+        self._diagnostic = text
+        self._status.setText(text)
+
+    def _clear_diagnostic(self) -> None:
+        """Снимает активную диагностику после действия пользователя."""
+        self._diagnostic = None
+
     def _start(self) -> None:
         """Submit start without executing source or pipeline work on Qt."""
+        self._clear_diagnostic()
         interface_id = self._interface.currentData()
         if not isinstance(interface_id, str) or not interface_id:
-            self._status.setText(tr("interface_not_selected"))
+            self._set_diagnostic(tr("interface_not_selected"))
             return
-        self._status.setText(tr("capture_starting"))
+        self._set_status(tr("capture_starting"))
         self._controller.start_capture(interface_id)
 
     def _stop(self) -> None:
         """Submit bounded stop without waiting in the GUI callback."""
-        self._status.setText(tr("capture_stopping"))
+        self._clear_diagnostic()
+        self._set_status(tr("capture_stopping"))
         self._controller.stop_capture()
 
     def _snapshot_state_changed(self, resource: str, state: object) -> None:
@@ -150,27 +172,27 @@ class LiveMonitorPage(QWidget):
             return
         page_state = cast(PageState[object], state)
         if page_state.status in (PageStatus.LOADING,):
-            self._status.setText(tr("refresh_state"))
+            self._set_status(tr("refresh_state"))
             return
         if page_state.status is PageStatus.ERROR:
-            self._status.setText(page_state.error_message)
+            self._set_diagnostic(page_state.error_message)
             return
         if page_state.value is not None and isinstance(page_state.value, LiveMonitorSnapshot):
             self._render(page_state.value)
         if page_state.status is PageStatus.STALE:
-            self._status.setText(page_state.error_message or "Показано последнее состояние")
+            self._set_status(page_state.error_message or "Показано последнее состояние")
 
     def _operation_finished(self, operation: str, result: object) -> None:
         """Show lifecycle/capability outcomes emitted from executor workers."""
         if operation == "interfaces":
             if isinstance(result, Exception):
-                self._status.setText(tr("interfaces_unavailable", detail=result))
+                self._set_diagnostic(tr("interfaces_unavailable", detail=result))
                 return
             self._interface.clear()
             interfaces = cast(tuple[InterfaceRow, ...], result)
             for interface in interfaces:
                 self._interface.addItem(f"{interface.name} — {interface.description}", interface.id)
-            self._status.setText(tr("no_interfaces") if not interfaces else tr("interface_ready"))
+            self._set_status(tr("no_interfaces") if not interfaces else tr("interface_ready"))
             return
         if operation == "capabilities":
             if isinstance(result, Exception):
@@ -186,21 +208,23 @@ class LiveMonitorPage(QWidget):
             return
         if operation == "start":
             if isinstance(result, Exception):
-                self._status.setText(tr("capture_not_started", detail=result))
+                self._set_diagnostic(tr("capture_not_started", detail=result))
             else:
                 outcome = cast(SessionStartResult, result)
-                self._status.setText(
-                    tr("capture_started")
-                    if outcome.ok
-                    else (outcome.reason or tr("capture_start_rejected"))
-                )
+                if outcome.ok:
+                    self._set_status(tr("capture_started"))
+                else:
+                    self._set_diagnostic(outcome.reason or tr("capture_start_rejected"))
             return
         if operation == "stop":
             if isinstance(result, Exception):
-                self._status.setText(tr("capture_stop_failed", detail=result))
+                self._set_diagnostic(tr("capture_stop_failed", detail=result))
             else:
                 stop_outcome = cast(ShutdownReport, result)
-                self._status.setText(stop_outcome.detail or display_enum(stop_outcome.status))
+                if stop_outcome.detail:
+                    self._set_diagnostic(stop_outcome.detail)
+                else:
+                    self._set_status(display_enum(stop_outcome.status))
 
     def _render(self, snapshot: LiveMonitorSnapshot) -> None:
         """Render immutable counters and truthful unavailable values."""
@@ -239,7 +263,7 @@ class LiveMonitorPage(QWidget):
                 throughput_text += f" ({tr('stopped').lower()})"
         self._labels["throughput"].setText(throughput_text)
         self._labels["last_error"].setText(snapshot.last_error or tr("none"))
-        self._status.setText(tr("stale_snapshot") if snapshot.stale else tr("updated_status"))
+        self._set_status(tr("stale_snapshot") if snapshot.stale else tr("updated_status"))
 
     @staticmethod
     def _value(value: int | None) -> str:

@@ -22,6 +22,9 @@ from cybertraffic_analyzer.domain.exceptions import (
 )
 from cybertraffic_analyzer.domain.network.entities.capture import LinkLayer, SourceKind
 from cybertraffic_analyzer.infrastructure.capture import live_source_windows as lsw
+from cybertraffic_analyzer.infrastructure.capture.pcap_reader import (
+    _LINKTYPE_MAP as PCAP_LINKTYPE_MAP,
+)
 
 PAYLOAD_A = b"\x01\x02\x03\x04"
 PAYLOAD_B = b"\xff" * 6
@@ -135,23 +138,25 @@ def test_available_interfaces_sorts_maps_fields_and_filters_addresses(monkeypatc
                 "name": "Ethernet 2",
                 "guid": "GUID-b",
                 "description": "Realtek PCIe GbE",
+                "type": 6,
                 "ips": ["192.168.0.10", "fe80::1%eth2", "2001:db8::1", "не-адрес"],
             },
             {
                 "name": "Loopback",
                 "guid": "GUID-a",
+                "type": 24,
                 "ips": ["127.0.0.1"],
             },
         ],
     )
     interfaces = lsw.available_interfaces()
-    assert [item.id for item in interfaces] == ["GUID-a", "GUID-b"]
-    loopback, ethernet = interfaces
-    assert loopback.is_loopback and not loopback.is_up
-    assert loopback.description == "Loopback"
-    assert not ethernet.is_loopback and not ethernet.is_up
+    assert [item.id for item in interfaces] == ["GUID-b", "GUID-a"]
+    ethernet, loopback = interfaces
+    assert not ethernet.is_loopback and ethernet.is_up
     assert ethernet.description == "Realtek PCIe GbE"
     assert ethernet.addresses == ("192.168.0.10", "2001:db8::1")
+    assert loopback.is_loopback and loopback.is_up
+    assert loopback.description == "Loopback"
 
 
 def test_available_interfaces_falls_back_and_skips_invalid_rows(monkeypatch):
@@ -166,9 +171,10 @@ def test_available_interfaces_falls_back_and_skips_invalid_rows(monkeypatch):
         ],
     )
     interfaces = lsw.available_interfaces()
-    assert [item.id for item in interfaces] == ["GUID-only", "OnlyName"]
-    assert interfaces[1].name == "OnlyName"
-    assert interfaces[1].description == "OnlyName"
+    assert [item.id for item in interfaces] == ["OnlyName", "GUID-only"]
+    assert interfaces[0].name == "OnlyName"
+    assert interfaces[0].description == "OnlyName"
+    assert interfaces[0].is_up
     assert not interfaces[1].is_up
 
 
@@ -180,6 +186,102 @@ def test_available_interfaces_accepts_missing_optional_fields(monkeypatch):
     assert interfaces[0].id == "Wi-Fi"
     assert interfaces[0].description == "Wi-Fi"
     assert interfaces[0].addresses == ()
+
+
+def test_available_interfaces_skips_service_rows_from_windows_api(monkeypatch):
+    """Фильтры NDIS, WAN Miniport'ы и туннели не должны заслонять адаптер.
+
+    Набор повторяет реальное перечисление Windows: на машине из 35 записей
+    осмысленных адаптеров три, остальные — служебные обёртки.
+    """
+    install_fake_windows_api(
+        monkeypatch,
+        [
+            {
+                "name": "Ethernet 2",
+                "guid": "GUID-adapter",
+                "description": "Realtek PCIe GbE Family Controller",
+                "type": 6,
+                "ips": ["192.168.238.101"],
+            },
+            {
+                "name": "Ethernet 2 - Kaspersky Lab NDIS 6 Filter-0000",
+                "guid": "GUID-ndis-filter",
+                "description": "Ethernet 2 - Kaspersky Lab NDIS 6 Filter-0000",
+                "type": 6,
+                "ips": [],
+            },
+            {
+                "name": "Ethernet 2 - QoS Packet Scheduler-0000",
+                "guid": "GUID-qos",
+                "description": "Ethernet 2 - QoS Packet Scheduler-0000",
+                "type": 6,
+                "ips": [],
+            },
+            {
+                "name": "Подключение по локальной сети* 1",
+                "guid": "GUID-wan",
+                "description": "WAN Miniport (SSTP)",
+                "type": 23,
+                "ips": [],
+            },
+            {
+                "name": "Teredo Tunneling Pseudo-Interface",
+                "guid": "GUID-teredo",
+                "description": "Microsoft Teredo Tunneling Adapter",
+                "type": 131,
+                "ips": [],
+            },
+            {
+                "name": "Ethernet (отладчик ядра)",
+                "guid": "GUID-kd",
+                "description": "Microsoft Kernel Debug Network Adapter",
+                "type": 6,
+                "ips": [],
+            },
+            {
+                "name": "Ethernet",
+                "guid": "GUID-vpn",
+                "description": (
+                    "Cisco AnyConnect Secure Mobility Client Virtual Miniport "
+                    "Adapter for Windows x64"
+                ),
+                "type": 6,
+                "ips": [],
+            },
+        ],
+    )
+
+    interfaces = lsw.available_interfaces()
+
+    assert [item.id for item in interfaces] == ["GUID-adapter", "GUID-vpn"]
+    assert interfaces[0].is_up
+    assert not interfaces[1].is_up
+
+
+def test_available_interfaces_keeps_addressed_row_with_binding_suffix(monkeypatch):
+    """Суффикс привязки не прячет интерфейс, уже получивший адрес."""
+    install_fake_windows_api(
+        monkeypatch,
+        [{"name": "Ethernet 2 - Custom Filter-0000", "guid": "GUID-x", "ips": ["10.0.0.5"]}],
+    )
+
+    interfaces = lsw.available_interfaces()
+
+    assert [item.id for item in interfaces] == ["GUID-x"]
+    assert interfaces[0].is_up
+
+
+def test_available_interfaces_detects_loopback_by_if_type(monkeypatch):
+    install_fake_windows_api(
+        monkeypatch,
+        [{"name": "Localhost", "guid": "GUID-lo", "type": 24, "ips": ["127.0.0.1"]}],
+    )
+
+    interfaces = lsw.available_interfaces()
+
+    assert interfaces[0].is_loopback
+    assert interfaces[0].is_up
 
 
 @pytest.mark.parametrize("rows", [[], None])
@@ -306,6 +408,25 @@ def test_unknown_datalink_maps_to_unknown_link_layer(monkeypatch):
     assert source.open().link_layer is LinkLayer.UNKNOWN
     batch = source.read_batch(1, 0.05)
     assert batch.frames[0].link_layer is LinkLayer.UNKNOWN
+
+
+@pytest.mark.parametrize("datalink", [228, 229])
+def test_raw_ip_datalink_maps_to_raw_ip_link_layer(monkeypatch, datalink):
+    """LINKTYPE_IPV4/LINKTYPE_IPV6 обязаны совпадать с таблицей pcap_reader.
+
+    Расхождение таблиц файлового и живого источника молча превращает каждый
+    кадр raw-захвата в UNKNOWN, и декодер отбраковывает весь трафик.
+    """
+    source, _, _ = make_source(monkeypatch, packets=[(TS_A, PAYLOAD_A)], datalink=datalink)
+    assert source.open().link_layer is LinkLayer.RAW_IP
+    assert PCAP_LINKTYPE_MAP[datalink] is LinkLayer.RAW_IP
+    batch = source.read_batch(1, 0.05)
+    assert batch.frames[0].link_layer is LinkLayer.RAW_IP
+
+
+def test_live_and_file_linktype_tables_do_not_diverge():
+    """Одна таблица LINKTYPE на оба источника — именованный контракт модуля."""
+    assert lsw._LINKTYPE_MAP == PCAP_LINKTYPE_MAP
 
 
 def test_empty_payload_frames_are_skipped(monkeypatch):

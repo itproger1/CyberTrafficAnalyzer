@@ -184,6 +184,14 @@ RU: dict[str, str] = {
     "start_import": "Запустить импорт",
     "stop_import": "Остановить импорт",
     "import_progress": "Прогресс",
+    "import_progress_complete": "Прогресс: 100 % — файл обработан полностью",
+    "import_progress_running": (
+        "Прогресс: неопределённый — обработано кадров {frames}, размер файла {file_bytes} байт"
+    ),
+    "import_progress_stopped": (
+        "Прогресс: доля файла не подтверждена — обработано кадров {frames}"
+    ),
+    "import_progress_not_started": "Прогресс: импорт ещё не запущен",
     "file": "Файл",
     "format": "Формат",
     "sha256": "SHA-256",

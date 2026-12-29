@@ -499,6 +499,9 @@ def test_cancellation_mid_file_fails_session_and_keeps_delivered_frames():
     assert reader_fields["delivered"] == delivered_before_cancel
     assert reader_fields["not_delivered"] == BATCH_FRAMES
     assert reader_fields["dropped_queue"] == 0
+    # Тот же счётчик доступен не только из журнала: конвейер берёт его из читателя
+    # напрямую, потому что при остановке по таймауту отчёт в ящике не прочитан.
+    assert harness.reader.frames_not_delivered == BATCH_FRAMES
     assert last_fields(harness.logger, "Рабочий завершён")["cause"] == StopCause.CANCELLED.value
     assert harness.source.close_count == 1
     assert harness.frames.qsize() == 0

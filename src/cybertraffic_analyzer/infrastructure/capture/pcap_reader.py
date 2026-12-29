@@ -58,6 +58,8 @@ _PCAP_MAGICS: Final[dict[bytes, tuple[str, bool]]] = {
 }
 
 # LINKTYPE-коды, которые домен моделирует явно; всё остальное — UNKNOWN (ADR-9.4).
+# 228/229 — голый IPv4/IPv6 без канальной обёртки (LINKTYPE_IPV4/LINKTYPE_IPV6):
+# тот же доменный RAW_IP, чей билдер выбирает IP/IPv6 по версии из первого полубайта.
 _LINKTYPE_MAP: Final[dict[int, LinkLayer]] = {
     1: LinkLayer.ETHERNET,
     9: LinkLayer.PPP,
@@ -65,6 +67,8 @@ _LINKTYPE_MAP: Final[dict[int, LinkLayer]] = {
     101: LinkLayer.RAW_IP,
     108: LinkLayer.LOOPBACK,
     113: LinkLayer.LINUX_SLL,
+    228: LinkLayer.RAW_IP,
+    229: LinkLayer.RAW_IP,
 }
 
 _SHB_TYPE: Final[int] = 0x0A0D0D0A

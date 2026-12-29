@@ -33,7 +33,10 @@ BASE_SEC = 1_700_000_000
 BASE_US = BASE_SEC * 1_000_000
 MAC_A = "aa:bb:cc:dd:ee:ff"
 MAC_B = "11:22:33:44:55:66"
-LINKTYPE_UNKNOWN = 228
+# Диапазон 1000–1999 реестра LINKTYPE зарезервирован под частные/экспериментальные
+# коды, поэтому 1001 гарантированно не назначен ни одному каналу — честный
+# «неизвестный» LINKTYPE. (228/229 — настоящие LINKTYPE_IPV4/LINKTYPE_IPV6.)
+LINKTYPE_UNASSIGNED = 1001
 
 PCAP_US_LE = b"\xd4\xc3\xb2\xa1"
 
@@ -373,11 +376,49 @@ def test_ipv6_fragment_ports_none_not_zero(tmp_path):
 def test_unknown_linktype_frames_rejected(tmp_path):
     data = bytes(tcp_v4())
     meta, frames, packets, _ = run_pipeline(
-        write(tmp_path, "unknown.pcap", pcap_file([data], network=LINKTYPE_UNKNOWN))
+        write(tmp_path, "unknown.pcap", pcap_file([data], network=LINKTYPE_UNASSIGNED))
     )
     assert meta.link_layer is LinkLayer.UNKNOWN
     assert frames[0].link_layer is LinkLayer.UNKNOWN
     assert packets == [None]
+
+
+def test_linktype_ipv4_raw_frames_decode(tmp_path):
+    """LINKTYPE 228 (голый IPv4) — доменный RAW_IP, кадры декодируются целиком."""
+    data = bytes(
+        IP(src="10.0.0.1", dst="10.0.0.2") / TCP(sport=1234, dport=80, flags="S", seq=1000)
+    )
+    meta, frames, packets, stats = run_pipeline(
+        write(tmp_path, "raw4.pcap", pcap_file([data], network=228))
+    )
+    assert meta.link_layer is LinkLayer.RAW_IP
+    assert frames[0].link_layer is LinkLayer.RAW_IP
+    assert stats.frames_received == 1
+    packet = packets[0]
+    assert packet is not None
+    assert packet.src_addr == "10.0.0.1" and packet.dst_addr == "10.0.0.2"
+    assert packet.protocol is TransportProtocol.TCP
+    assert (packet.src_port, packet.dst_port) == (1234, 80)
+    assert packet.flags == (FLAG_SYN,)
+
+
+def test_linktype_ipv6_raw_frames_decode(tmp_path):
+    """LINKTYPE 229 (голый IPv6) — тот же RAW_IP: версия берётся из первого полубайта."""
+    data = bytes(
+        IPv6(src="2001:db8::1", dst="2001:db8::2") / TCP(sport=4321, dport=443, flags="SA", seq=7)
+    )
+    meta, frames, packets, stats = run_pipeline(
+        write(tmp_path, "raw6.pcap", pcap_file([data], network=229))
+    )
+    assert meta.link_layer is LinkLayer.RAW_IP
+    assert frames[0].link_layer is LinkLayer.RAW_IP
+    assert stats.frames_received == 1
+    packet = packets[0]
+    assert packet is not None
+    assert packet.src_addr == "2001:db8::1" and packet.dst_addr == "2001:db8::2"
+    assert packet.protocol is TransportProtocol.TCP
+    assert (packet.src_port, packet.dst_port) == (4321, 443)
+    assert packet.flags == (FLAG_SYN_ACK,)
 
 
 def test_corrupt_frames_decode_to_none(tmp_path):
