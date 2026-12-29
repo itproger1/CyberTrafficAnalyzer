@@ -1,4 +1,4 @@
-"""Tests for the Shell topbar «Обновить» control and its page refresh wiring."""
+"""Tests for the Shell topbar «Обновить данные» control and its page refresh wiring."""
 
 from __future__ import annotations
 
@@ -71,15 +71,15 @@ def _window(spy_pages: dict[str, _SpyPage]) -> ShellWindow:
 
 
 def test_topbar_exposes_visible_refresh_button(qapp: QApplication) -> None:
-    """The top toolbar renders an enabled «Обновить» control with a tooltip."""
+    """The top toolbar renders an enabled «Обновить данные» control with a tooltip."""
     topbar = ShellTopbar(_TITLE)
 
     button = topbar.findChild(QPushButton, "ShellRefreshButton")
 
     assert button is not None
-    assert button.text() == "Обновить"
+    assert button.text() == "Обновить данные"
     assert button.isEnabled()
-    assert button.toolTip() == "Обновить данные, события и счётчики текущего раздела"
+    assert button.toolTip() == "Перечитать данные текущего раздела"
     assert topbar.refreshing is False
 
 
@@ -95,7 +95,8 @@ def test_refresh_click_shows_feedback_and_ignores_reentry(qapp: QApplication) ->
     assert requests == ["request"]
     assert topbar.refreshing is True
     assert button.isEnabled() is False
-    assert button.text() == "Обновление…"
+    assert button.text() == "Обновить данные"
+    assert button.toolTip() == "Обновление…"
 
     button.click()
     assert requests == ["request"]
@@ -104,7 +105,8 @@ def test_refresh_click_shows_feedback_and_ignores_reentry(qapp: QApplication) ->
 
     assert topbar.refreshing is False
     assert button.isEnabled()
-    assert button.text() == "Обновить"
+    assert button.text() == "Обновить данные"
+    assert button.toolTip() == "Перечитать данные текущего раздела"
 
     button.click()
     assert requests == ["request", "request"]

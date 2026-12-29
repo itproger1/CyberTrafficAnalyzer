@@ -41,6 +41,7 @@ class PcapAnalyzerPage(QWidget):
     REFRESH_INTERVAL_MS = 500
 
     section_requested = Signal(str)
+    data_updated = Signal()
 
     def __init__(self, controller: CaptureController, parent: QWidget | None = None) -> None:
         """Build controls and bind all work to the injected controller."""
@@ -49,6 +50,7 @@ class PcapAnalyzerPage(QWidget):
         self._controller = controller
         self._selected_path: Path | None = None
         self._results_requested: str | None = None
+        self._last_snapshot: PcapImportSnapshot | None = None
         self._labels: dict[str, QLabel] = {}
 
         self._status = QLabel(tr("pcap_ready"), self)
@@ -149,6 +151,10 @@ class PcapAnalyzerPage(QWidget):
         """Set a path and start asynchronous preparation without a file dialog."""
         selected = Path(path)
         self._selected_path = selected
+        self._results_requested = None
+        self._last_snapshot = None
+        for key in ("flows", "protocols", "events"):
+            self._labels[key].setText(tr("unavailable"))
         self._path.setText(f"{tr('file')}: {selected}")
         self._format.setText(f"{tr('format')}: подготовка…")
         self._progress.setRange(0, 0)
@@ -159,6 +165,15 @@ class PcapAnalyzerPage(QWidget):
     def refresh(self) -> None:
         """Poll lifecycle status through the coalescing shared coordinator."""
         self._controller.refresh_status()
+
+    def refresh_data(self) -> None:
+        """Force a fresh status and persisted-result read for the selected session."""
+        self._results_requested = None
+        self._status.setText(tr("refreshing_data"))
+        self.refresh()
+        snapshot = self._last_snapshot
+        if snapshot is not None and snapshot.persistence_confirmed and snapshot.session_id:
+            self._request_results(snapshot.session_id)
 
     def _choose_file(self) -> None:
         """Open a platform file picker; actual validation stays off the GUI thread."""
@@ -254,9 +269,12 @@ class PcapAnalyzerPage(QWidget):
             self._labels["flows"].setText(str(summary.flows_count))
             self._labels["protocols"].setText(str(summary.protocols_count))
             self._labels["events"].setText(str(summary.events_count))
+            self._status.setText(tr("data_refreshed"))
+            self.data_updated.emit()
 
     def _render(self, snapshot: PcapImportSnapshot) -> None:
         """Render lifecycle, confirmed packet count and persistence availability."""
+        self._last_snapshot = snapshot
         self._labels["state"].setText(display_enum(snapshot.state))
         self._labels["session"].setText(snapshot.session_id or tr("unavailable"))
         self._labels["packets"].setText(
@@ -287,5 +305,9 @@ class PcapAnalyzerPage(QWidget):
             and snapshot.session_id is not None
             and self._results_requested != snapshot.session_id
         ):
-            self._results_requested = snapshot.session_id
-            self._controller.query_results(snapshot.session_id)
+            self._request_results(snapshot.session_id)
+
+    def _request_results(self, session_id: str) -> None:
+        """Submit one bounded readback for a confirmed persisted session."""
+        self._results_requested = session_id
+        self._controller.query_results(session_id)

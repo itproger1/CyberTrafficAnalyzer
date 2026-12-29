@@ -74,19 +74,19 @@ class ShellTopbar(QFrame):
         layout.addLayout(context)
         layout.addStretch(1)
 
+        self._refreshing = False
+        self._refresh_button = QPushButton(tr("refresh_data"), self)
+        self._refresh_button.setObjectName("ShellRefreshButton")
+        self._refresh_button.setProperty("buttonRole", "primary")
+        self._refresh_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._refresh_button.setToolTip(tr("refresh_data_hint"))
+        self._refresh_button.clicked.connect(self._refresh_clicked)
+        layout.addWidget(self._refresh_button)
+
         self._capture = StatusBadge("ЗАХВАТ", "НЕДОСТУПЕН", "unknown", self)
         self._pipeline = StatusBadge("КОНВЕЙЕР", "НЕДОСТУПЕН", "unknown", self)
         layout.addWidget(self._capture)
         layout.addWidget(self._pipeline)
-
-        self._refreshing = False
-        self._refresh_button = QPushButton(tr("refresh"), self)
-        self._refresh_button.setObjectName("ShellRefreshButton")
-        self._refresh_button.setProperty("buttonRole", "secondary")
-        self._refresh_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._refresh_button.setToolTip(tr("refresh_hint"))
-        self._refresh_button.clicked.connect(self._refresh_clicked)
-        layout.addWidget(self._refresh_button)
 
         self._about_button = QPushButton(tr("about"), self)
         self._about_button.setObjectName("ShellAboutButton")
@@ -108,7 +108,7 @@ class ShellTopbar(QFrame):
 
     @property
     def refresh_button(self) -> QPushButton:
-        """Expose the refresh control for presentation tests."""
+        """Expose the refresh action for focused Presentation tests."""
         return self._refresh_button
 
     @property
@@ -141,12 +141,13 @@ class ShellTopbar(QFrame):
         """Show accepted-refresh feedback without claiming that data was persisted.
 
         Страницы владеют собственными координаторами обновления и не публикуют сигнал
-        завершения, поэтому занятость ограничена константным окном обратной связи:
-        текст сообщает о принятом запросе, а не о подтверждённых данных.
+        завершения, поэтому занятость ограничена константным окном обратной связи.
+        Видимая надпись остаётся постоянной — подсказка и недоступность кнопки сообщают
+        о принятом запросе, а не о подтверждённых данных.
         """
         self._refreshing = busy
         self._refresh_button.setEnabled(not busy)
-        self._refresh_button.setText(tr("refreshing") if busy else tr("refresh"))
+        self._refresh_button.setToolTip(tr("refreshing") if busy else tr("refresh_data_hint"))
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802
         """Keep status context visible when the workspace reaches compact width."""

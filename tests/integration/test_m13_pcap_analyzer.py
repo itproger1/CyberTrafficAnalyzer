@@ -18,7 +18,11 @@ from cybertraffic_analyzer.bootstrap.container import (
     _ContainerPcapImportLifecycle,
     build_container,
 )
-from cybertraffic_analyzer.presentation.controllers.capture_controller import CaptureController
+from cybertraffic_analyzer.presentation.controllers.capture_controller import (
+    CaptureController,
+    CaptureOutcome,
+    PcapResultsSummary,
+)
 from cybertraffic_analyzer.presentation.views.pcap_analyzer_page import PcapAnalyzerPage
 
 
@@ -175,5 +179,32 @@ def test_shell_wires_pcap_page_and_progress_is_indeterminate(
         assert isinstance(page, PcapAnalyzerPage)
         page.set_path(path)
         assert "Прогресс: неопределённый" in page._progress_text.text()
+    finally:
+        assert container.shutdown().successful
+
+
+def test_pcap_page_exposes_forced_refresh_and_notifies_shell(
+    tmp_path: Path, qapp: QApplication
+) -> None:
+    """A manual refresh re-reads persisted results and emits the app-level update signal."""
+    container = _build(tmp_path / "container")
+    page = PcapAnalyzerPage(container.capture_controller)
+    updated: list[bool] = []
+    page.data_updated.connect(lambda: updated.append(True))
+    try:
+        page._operation_finished(
+            "pcap-results",
+            CaptureOutcome(
+                ok=True,
+                error_message="",
+                value=PcapResultsSummary("session-1", 2, 3, 4),
+            ),
+        )
+
+        assert page._labels["flows"].text() == "2"
+        assert page._labels["protocols"].text() == "3"
+        assert page._labels["events"].text() == "4"
+        assert updated == [True]
+        page.refresh_data()
     finally:
         assert container.shutdown().successful
