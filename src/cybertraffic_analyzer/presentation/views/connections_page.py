@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import cast
 
 from PySide6.QtCore import Signal
@@ -104,6 +105,7 @@ class ConnectionsPage(QWidget):
                 tr("state"),
                 tr("packets"),
                 tr("bytes"),
+                tr("first_seen"),
                 tr("last_seen"),
             ),
             self._map_row,
@@ -349,6 +351,7 @@ class ConnectionsPage(QWidget):
             f"Поток {flow.id}: {flow.src_addr}:{flow.src_port} → "
             f"{flow.dst_addr}:{flow.dst_port}; {display_enum(flow.protocol)}; "
             f"{display_enum(flow.state)}; "
+            f"первый пакет={self._format_timestamp(flow.first_seen_us)}; "
             f"{tr('packets').lower()}={flow.packets_up + flow.packets_down}; "
             f"{tr('bytes').lower()}={flow.bytes_up + flow.bytes_down}"
         )
@@ -364,5 +367,13 @@ class ConnectionsPage(QWidget):
             display_enum(flow.state),
             flow.packets_up + flow.packets_down,
             flow.bytes_up + flow.bytes_down,
-            flow.last_seen_us,
+            ConnectionsPage._format_timestamp(flow.first_seen_us),
+            ConnectionsPage._format_timestamp(flow.last_seen_us),
+        )
+
+    @staticmethod
+    def _format_timestamp(value_us: int) -> str:
+        """Display persisted UTC timestamps in a form understandable to users."""
+        return datetime.fromtimestamp(value_us / 1_000_000, tz=UTC).isoformat(
+            timespec="milliseconds"
         )

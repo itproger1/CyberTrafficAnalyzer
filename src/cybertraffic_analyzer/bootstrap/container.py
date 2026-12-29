@@ -82,6 +82,7 @@ from cybertraffic_analyzer.application.use_cases.close_security_event import (
 )
 from cybertraffic_analyzer.application.use_cases.export_analysis import ExportAnalysisUseCase
 from cybertraffic_analyzer.application.use_cases.import_pcap import ImportPcapUseCase
+from cybertraffic_analyzer.application.use_cases.investigate_pcap import InvestigatePcapUseCase
 from cybertraffic_analyzer.application.use_cases.prepare_pcap import PreparePcapUseCase
 from cybertraffic_analyzer.application.use_cases.query_analytics import QueryAnalyticsUseCase
 from cybertraffic_analyzer.application.use_cases.query_capture_sessions import (
@@ -129,6 +130,7 @@ from cybertraffic_analyzer.domain.network.entities.capture import (
 )
 from cybertraffic_analyzer.domain.network.services.capture_service import open_session
 from cybertraffic_analyzer.domain.security.entities.detection import DetectionRule, RuleConfig
+from cybertraffic_analyzer.infrastructure.capture.pcap_investigator import PcapInvestigator
 from cybertraffic_analyzer.infrastructure.capture.pcap_reader import PcapFileSource
 from cybertraffic_analyzer.infrastructure.capture.platform_probe import UnavailablePlatformProbe
 from cybertraffic_analyzer.infrastructure.capture.platform_probe_linux import LinuxPlatformProbe
@@ -698,6 +700,7 @@ class AppContainer:
     start_capture_factory: Callable[[PacketSourcePort], StartCaptureUseCase]
     stop_capture: StopCaptureUseCase
     import_pcap: ImportPcapUseCase
+    investigate_pcap: InvestigatePcapUseCase
     prepare_pcap: PreparePcapUseCase
     capture_controller: CaptureController
     query_executor: QueryExecutor
@@ -1222,6 +1225,7 @@ def build_container(
             _clock_us,
         )
         prepare_pcap = PreparePcapUseCase(pcap_source_factory)
+        investigate_pcap = InvestigatePcapUseCase(PcapInvestigator())
         pcap_lifecycle: PcapImportLifecyclePort = _ContainerPcapImportLifecycle(
             lifecycle=lifecycle,
             prepare_use_case=prepare_pcap,
@@ -1235,6 +1239,7 @@ def build_container(
             query_protocol_totals,
             query_security_events,
             query_executor,
+            investigate_pcap,
         )
 
         return AppContainer(
@@ -1295,6 +1300,7 @@ def build_container(
             start_capture_factory=start_capture_factory,
             stop_capture=stop_capture,
             import_pcap=import_pcap,
+            investigate_pcap=investigate_pcap,
             prepare_pcap=prepare_pcap,
             capture_controller=capture_controller,
             query_executor=query_executor,

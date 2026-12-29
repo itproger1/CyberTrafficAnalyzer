@@ -46,6 +46,7 @@ RU: dict[str, str] = {
     "incidents": "Инциденты",
     "share": "Доля",
     "last_seen": "Последнее событие",
+    "first_seen": "Первый пакет",
     "event_id": "ID события",
     "incident_id": "ID инцидента",
     "detected": "Обнаружено",

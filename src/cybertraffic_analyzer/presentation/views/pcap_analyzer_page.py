@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
 
@@ -10,6 +11,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QGridLayout,
     QLabel,
+    QLineEdit,
     QProgressBar,
     QPushButton,
     QVBoxLayout,
@@ -21,6 +23,10 @@ from cybertraffic_analyzer.application.dto.capture_dto import (
     PcapImportState,
     PcapPreparation,
     PcapProgressKind,
+)
+from cybertraffic_analyzer.application.dto.investigation_dto import (
+    AttackInvestigationQuery,
+    AttackInvestigationReport,
 )
 from cybertraffic_analyzer.application.pipeline.pipeline_errors import (
     SessionStartResult,
@@ -51,8 +57,11 @@ class PcapAnalyzerPage(QWidget):
         self._controller = controller
         self._selected_path: Path | None = None
         self._results_requested: str | None = None
+        self._investigation_requested: str | None = None
+        self._persisted_event_rule_ids: tuple[str, ...] = ()
         self._last_snapshot: PcapImportSnapshot | None = None
         self._labels: dict[str, QLabel] = {}
+        self._investigation_labels: dict[str, QLabel] = {}
 
         self._status = QLabel(tr("pcap_ready"), self)
         self._status.setObjectName("MutedText")
@@ -133,6 +142,46 @@ class PcapAnalyzerPage(QWidget):
         routes_panel = Panel(tr("continue_investigation"), self)
         routes_panel.content_layout.addLayout(routes)
         layout.addWidget(routes_panel)
+
+        investigation = QGridLayout()
+        self._target_ip = QLineEdit("93.152.209.36", self)
+        self._target_port = QLineEdit("443", self)
+        self._internal_network = QLineEdit("10.11.10.0/24", self)
+        investigation.addWidget(QLabel("Внешний IP", self), 0, 0)
+        investigation.addWidget(self._target_ip, 0, 1)
+        investigation.addWidget(QLabel("Порт", self), 0, 2)
+        investigation.addWidget(self._target_port, 0, 3)
+        investigation.addWidget(QLabel("Внутренняя сеть", self), 1, 0)
+        investigation.addWidget(self._internal_network, 1, 1, 1, 3)
+        investigate_button = QPushButton("Найти NetSupport RAT", self)
+        investigate_button.setProperty("buttonRole", "primary")
+        investigate_button.clicked.connect(self._start_investigation)
+        investigation.addWidget(investigate_button, 2, 0, 1, 4)
+        for row, key, label in (
+            (3, "ioc", "Совпадение IOC"),
+            (4, "first_packet", "Первый пакет"),
+            (5, "infected_ip", "Заражённый IP"),
+            (6, "mac", "MAC источника"),
+            (7, "hostname", "Имя компьютера"),
+            (8, "user", "Учётная запись"),
+            (9, "security", "Событие/правило"),
+            (10, "parser", "Разбор протоколов"),
+        ):
+            investigation.addWidget(QLabel(label, self), row, 0)
+            value = QLabel(tr("unavailable"), self)
+            value.setWordWrap(True)
+            self._investigation_labels[key] = value
+            investigation.addWidget(value, row, 1, 1, 3)
+        investigation_hint = QLabel(
+            "После импорта поиск запускается автоматически. Если результат не появился, "
+            "нажмите кнопку ещё раз: файл перечитается без изменения сохранённых данных.",
+            self,
+        )
+        investigation_hint.setWordWrap(True)
+        investigation_panel = Panel("Расследование атаки", self)
+        investigation_panel.content_layout.addWidget(investigation_hint)
+        investigation_panel.content_layout.addLayout(investigation)
+        layout.addWidget(investigation_panel)
         layout.addStretch(1)
 
         self._controller.refresh_coordinator.state_changed.connect(self._status_changed)
@@ -153,6 +202,8 @@ class PcapAnalyzerPage(QWidget):
         selected = Path(path)
         self._selected_path = selected
         self._results_requested = None
+        self._investigation_requested = None
+        self._persisted_event_rule_ids = ()
         self._last_snapshot = None
         for key in ("flows", "protocols", "events"):
             self._labels[key].setText(tr("unavailable"))
@@ -271,8 +322,18 @@ class PcapAnalyzerPage(QWidget):
             self._labels["flows"].setText(str(summary.flows_count))
             self._labels["protocols"].setText(str(summary.protocols_count))
             self._labels["events"].setText(str(summary.events_count))
+            self._persisted_event_rule_ids = summary.event_rule_ids
             self._status.setText(tr("data_refreshed"))
             self.data_updated.emit()
+            if self._investigation_requested != str(self._selected_path):
+                self._start_investigation(auto=True)
+            return
+        if operation == "pcap-investigation":
+            investigation_outcome = cast(CaptureOutcome[AttackInvestigationReport], value)
+            if not investigation_outcome.ok or investigation_outcome.value is None:
+                self._investigation_labels["parser"].setText(investigation_outcome.error_message)
+                return
+            self._render_investigation(investigation_outcome.value)
 
     def _render(self, snapshot: PcapImportSnapshot) -> None:
         """Render lifecycle, confirmed packet count and persistence availability."""
@@ -343,3 +404,60 @@ class PcapAnalyzerPage(QWidget):
         """Submit one bounded readback for a confirmed persisted session."""
         self._results_requested = session_id
         self._controller.query_results(session_id)
+
+    def _start_investigation(self, *, auto: bool = False) -> None:
+        """Submit the guided read-only investigation for the selected file."""
+        if self._selected_path is None:
+            if not auto:
+                self._investigation_labels["parser"].setText(tr("choose_file_first"))
+            return
+        try:
+            query = AttackInvestigationQuery(
+                target_ip=self._target_ip.text().strip(),
+                target_port=int(self._target_port.text().strip()),
+                internal_network=self._internal_network.text().strip(),
+            )
+        except (TypeError, ValueError) as error:
+            self._investigation_labels["parser"].setText(str(error))
+            return
+        self._investigation_requested = str(self._selected_path)
+        self._investigation_labels["parser"].setText("Читаю исходный PCAP…")
+        self._controller.investigate(self._selected_path, query)
+
+    def _render_investigation(self, report: AttackInvestigationReport) -> None:
+        """Render evidence and explain missing protocol identity fields honestly."""
+        self._investigation_labels["ioc"].setText(
+            ("найдено" if report.target_flow_found else "не найдено")
+            + f"; пакетов: {report.target_packet_count}"
+        )
+        if report.first_packet_us is None:
+            first_packet = "не найдено"
+        else:
+            first_packet = (
+                datetime.fromtimestamp(report.first_packet_us / 1_000_000, tz=UTC).isoformat(
+                    timespec="milliseconds"
+                )
+                + f" UTC ({report.first_packet_us} мкс)"
+            )
+        self._investigation_labels["first_packet"].setText(first_packet)
+        self._investigation_labels["infected_ip"].setText(report.infected_ip or "не найден")
+        self._investigation_labels["mac"].setText(", ".join(report.infected_macs) or "не найден")
+        self._investigation_labels["hostname"].setText(
+            ", ".join(report.hostnames) or "не найден в распознанных полях"
+        )
+        self._investigation_labels["user"].setText(
+            ", ".join(report.user_accounts) or "не найден в распознанных полях"
+        )
+        security_text = " ".join(report.security_evidence)
+        if self._persisted_event_rule_ids:
+            security_text += (
+                f" Сохранённых событий безопасности: {len(self._persisted_event_rule_ids)}; "
+                f"правила: {', '.join(self._persisted_event_rule_ids)}."
+            )
+        else:
+            security_text += " Сохранённых событий безопасности в сессии не найдено."
+        self._investigation_labels["security"].setText(security_text)
+        self._investigation_labels["parser"].setText(
+            f"{report.parser_status}. Просмотрено пакетов: {report.packets_scanned}. "
+            + " ".join(report.notes)
+        )

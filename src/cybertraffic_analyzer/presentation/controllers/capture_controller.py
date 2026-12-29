@@ -12,12 +12,17 @@ from typing import Generic, TypeVar
 from PySide6.QtCore import QObject, Signal
 
 from cybertraffic_analyzer.application.dto.capture_dto import PcapPreparation
+from cybertraffic_analyzer.application.dto.investigation_dto import (
+    AttackInvestigationQuery,
+    AttackInvestigationReport,
+)
 from cybertraffic_analyzer.application.dto.network_dto import EventQuery, FlowQuery
 from cybertraffic_analyzer.application.pipeline.pipeline_errors import (
     SessionStartResult,
     ShutdownReport,
 )
 from cybertraffic_analyzer.application.ports import PcapImportLifecyclePort
+from cybertraffic_analyzer.application.use_cases.investigate_pcap import InvestigatePcapUseCase
 from cybertraffic_analyzer.application.use_cases.query_flows import QueryFlowsUseCase
 from cybertraffic_analyzer.application.use_cases.query_protocol_totals import (
     QueryProtocolTotalsUseCase,
@@ -53,6 +58,7 @@ class PcapResultsSummary:
     flows_count: int
     protocols_count: int
     events_count: int
+    event_rule_ids: tuple[str, ...] = ()
 
 
 class CaptureController(QObject):
@@ -67,6 +73,7 @@ class CaptureController(QObject):
         query_protocol_totals: QueryProtocolTotalsUseCase,
         query_security_events: QuerySecurityEventsUseCase,
         executor: QueryExecutor,
+        investigate_pcap: InvestigatePcapUseCase | None = None,
         parent: QObject | None = None,
     ) -> None:
         """Store lifecycle/query boundaries and the shared bounded executor."""
@@ -76,6 +83,7 @@ class CaptureController(QObject):
         self._query_protocol_totals = query_protocol_totals
         self._query_security_events = query_security_events
         self._executor = executor
+        self._investigate_pcap = investigate_pcap
         self.refresh_coordinator = RefreshCoordinator(executor, self)
         self._operation_lock = Lock()
         self._in_flight: set[str] = set()
@@ -111,17 +119,40 @@ class CaptureController(QObject):
                 FlowQuery(session_id=session_id, limit=RESULT_PAGE_LIMIT)
             )
             protocols = self._query_protocol_totals.execute(session_id)
-            events = self._query_security_events.execute(
-                EventQuery(session_id=session_id, limit=RESULT_PAGE_LIMIT)
+            events = tuple(
+                self._query_security_events.execute(
+                    EventQuery(session_id=session_id, limit=RESULT_PAGE_LIMIT)
+                )
             )
             return PcapResultsSummary(
                 session_id=session_id,
                 flows_count=len(tuple(flows)),
                 protocols_count=len(tuple(protocols)),
-                events_count=len(tuple(events)),
+                events_count=len(events),
+                event_rule_ids=tuple(
+                    sorted(
+                        {
+                            rule_id
+                            for event in events
+                            if isinstance(rule_id := getattr(event, "rule_id", None), str)
+                        }
+                    )
+                ),
             )
 
         return self._submit_outcome("pcap-results", operation)
+
+    def investigate(
+        self, path: Path | str, query: AttackInvestigationQuery
+    ) -> QuerySubmission[CaptureOutcome[AttackInvestigationReport]]:
+        """Run the guided PCAP investigation without blocking the GUI thread."""
+
+        def operation() -> AttackInvestigationReport:
+            if self._investigate_pcap is None:
+                raise RuntimeError("Расследование PCAP не настроено")
+            return self._investigate_pcap.execute(path, query)
+
+        return self._submit_outcome("pcap-investigation", operation)
 
     def _submit_outcome(
         self,

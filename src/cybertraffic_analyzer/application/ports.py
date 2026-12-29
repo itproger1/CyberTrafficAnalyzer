@@ -28,6 +28,10 @@ from cybertraffic_analyzer.application.dto.detection_dto import (
     RepeatApplyOutcome,
     RepeatUpdateCommand,
 )
+from cybertraffic_analyzer.application.dto.investigation_dto import (
+    AttackInvestigationQuery,
+    AttackInvestigationReport,
+)
 from cybertraffic_analyzer.application.dto.ml_dto import MlModelStatus
 from cybertraffic_analyzer.application.dto.network_dto import (
     AnalyticsQuery,
@@ -240,6 +244,15 @@ class PcapSourceFactoryPort(Protocol):
 
     def __call__(self, path: Path, /) -> PacketSourcePort:
         """Create a file source without opening it or reading the file."""
+        ...
+
+
+@runtime_checkable
+class PcapInvestigationPort(Protocol):
+    """Read-only infrastructure boundary for guided PCAP investigations."""
+
+    def investigate(self, path: Path, query: AttackInvestigationQuery) -> AttackInvestigationReport:
+        """Scan the original capture and return immutable evidence."""
         ...
 
 
