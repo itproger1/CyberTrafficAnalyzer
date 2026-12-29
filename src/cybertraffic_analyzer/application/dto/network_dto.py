@@ -1039,8 +1039,8 @@ class LiveMonitorCounters:
     """Immutable counters exposed by the live-monitor projection.
 
     ``None`` means that the current pipeline boundary does not expose the
-    counter. In particular, the M10 snapshot has no byte counter, so bytes are
-    deliberately unavailable rather than inferred from packet data.
+    counter. Sources that expose raw frame lengths publish ``bytes_received``
+    directly; the presentation never estimates it from packet counts.
     """
 
     frames_received: int | None = None
@@ -1083,11 +1083,10 @@ class LiveMonitorCounters:
         statistics = snapshot.statistics
         return cls(
             frames_received=statistics.frames_received,
+            bytes_received=statistics.bytes_received,
             frames_decoded=snapshot.frames_decoded,
             frames_dropped=(statistics.frames_dropped_driver + statistics.frames_dropped_queue),
             decode_errors=statistics.decode_errors,
-            # PipelineSnapshot and CaptureStatistics intentionally expose no bytes.
-            bytes_received=None,
             flows_open=snapshot.flows_open,
             flows_closed=snapshot.flows_closed,
             events_written=snapshot.events_written,

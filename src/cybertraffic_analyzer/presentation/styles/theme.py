@@ -616,12 +616,19 @@ def _surface_rules() -> list[str]:
             },
         ),
         _rule(
-            "QFrame[cardKind='incident-summary'] QLabel#IncidentSummary",
+            "QFrame[cardKind='incident-summary'][statusKind='critical']",
             {
-                "color": color("text"),
-                "font-size": font_size("size_md"),
-                "font-weight": str(FONTS["weight_medium"]),
-                "background": "transparent",
+                "background-color": color("critical_surface"),
+                "border": f"1px solid {color('critical')}",
+                "border-left": f"4px solid {color('critical')}",
+            },
+        ),
+        _rule(
+            "QFrame[cardKind='incident-summary'][statusKind='ok']",
+            {
+                "background-color": color("surface"),
+                "border": f"1px solid {color('ok')}",
+                "border-left": f"4px solid {color('ok')}",
             },
         ),
         _rule(
@@ -649,22 +656,72 @@ def _surface_rules() -> list[str]:
             },
         ),
         _rule(
-            "QLabel#InvestigationFactValue",
-            {
-                "color": color("text"),
-                "font-family": str(FONTS["family_mono"]),
-                "font-size": font_size("size_sm"),
-                "font-weight": str(FONTS["weight_medium"]),
-                "background": "transparent",
-            },
-        ),
-        _rule(
             "QFrame[cardKind='investigation-details']",
             {
                 "background-color": color("surface_alt"),
                 "border": f"1px solid {color('border')}",
                 "border-radius": radius("md"),
             },
+        ),
+        _rule(
+            "QFrame[cardKind='analysis-summary']",
+            {
+                "background-color": color("surface"),
+                "border": f"1px solid {color('accent_dim')}",
+                "border-left": f"4px solid {color('accent')}",
+                "border-radius": radius("md"),
+            },
+        ),
+        _rule(
+            "QFrame[cardKind='analysis-details']",
+            {
+                "background-color": color("surface_alt"),
+                "border": f"1px solid {color('border')}",
+                "border-radius": radius("sm"),
+            },
+        ),
+        _rule(
+            "QLabel#AnalysisSummary",
+            {
+                "color": color("text"),
+                "font-size": font_size("size_md"),
+                "font-weight": str(FONTS["weight_medium"]),
+                "background": "transparent",
+            },
+        ),
+        _rule(
+            "QLabel#IncidentSummary",
+            {
+                "color": color("text"),
+                "font-size": font_size("size_lg"),
+                "font-weight": str(FONTS["weight_bold"]),
+                "background": "transparent",
+            },
+        ),
+        _rule(
+            "QLabel#InvestigationFactValue",
+            {
+                "color": color("text"),
+                "font-family": str(FONTS["family_mono"]),
+                "font-size": font_size("size_md"),
+                "font-weight": str(FONTS["weight_bold"]),
+                "background": "transparent",
+            },
+        ),
+        _rule(
+            "QToolButton#CopyFactButton",
+            {
+                "background-color": color("selected"),
+                "border": f"1px solid {color('accent_dim')}",
+                "border-radius": radius("sm"),
+                "color": color("accent"),
+                "font-size": font_size("size_md"),
+                "padding": f"{px('xs')} {px('sm')}",
+            },
+        ),
+        _rule(
+            "QToolButton#CopyFactButton:hover",
+            {"background-color": color("hover"), "border": f"1px solid {color('accent')}"},
         ),
         _rule(
             "QFrame[cardKind='nav']:hover",

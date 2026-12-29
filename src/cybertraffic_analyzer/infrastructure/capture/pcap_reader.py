@@ -466,6 +466,7 @@ class PcapFileSource:
         self._seq = 0
         self._eof = False
         self._received = 0
+        self._bytes_received = 0
         self._pace_origin: float | None = None
         self._pace_base = 0
 
@@ -569,6 +570,7 @@ class PcapFileSource:
             msg = f"Чтение файла захвата {self.path} сорвалось: {exc}"
             raise CaptureError(msg) from exc
         self._received += len(frames)
+        self._bytes_received += sum(len(frame.payload) for frame in frames)
         return BatchRead(frames=tuple(frames), eof=self._eof)
 
     def statistics(self) -> CaptureStatistics:
@@ -578,7 +580,10 @@ class PcapFileSource:
             Счётчик принятых кадров; потери драйвера и очереди у файла нулевые,
             ``decode_errors`` ведёт вызывающая сторона.
         """
-        return CaptureStatistics(frames_received=self._received)
+        return CaptureStatistics(
+            frames_received=self._received,
+            bytes_received=self._bytes_received,
+        )
 
     def close(self) -> None:
         """Закрывает файл. Идемпотентен: повторный вызов безопасен.

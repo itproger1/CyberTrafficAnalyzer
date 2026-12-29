@@ -24,20 +24,39 @@ def format_count(value: int) -> str:
     return f"{value:,}".replace(",", " ")
 
 
+def format_bytes(value: int | None) -> str:
+    """Format a byte counter using units a non-technical user can scan."""
+    if value is None:
+        return "Нет данных"
+    if value < 1024:
+        return f"{value} Б"
+    if value < 1024 * 1024:
+        return f"{value / 1024:.1f} КБ"
+    if value < 1024 * 1024 * 1024:
+        return f"{value / (1024 * 1024):.1f} МБ"
+    return f"{value / (1024 * 1024 * 1024):.2f} ГБ"
+
+
 def humanize_capture_error(detail: object) -> str:
     """Turn infrastructure failures into an actionable capture message."""
     text = str(detail).strip()
-    technical_markers = (
-        "CapturePipeline",
-        "AppContainer",
-        "Npcap",
-        "WinPcap",
-        "L2pcap",
-        "PermissionError",
-    )
-    if any(marker.lower() in text.lower() for marker in technical_markers):
+    normalized = text.casefold()
+    if any(marker in normalized for marker in ("npcap", "winpcap", "wpcap", "l2pcap")):
         return (
-            "Захват трафика недоступен: проверьте, что установлен Npcap, "
-            "выбран рабочий интерфейс и приложение запущено с правами администратора."
+            "Захват недоступен: Npcap не найден или не запущен. "
+            "Установите Npcap, выберите активный интерфейс и нажмите «Проверить снова»."
         )
-    return f"Захват трафика не запущен: {text or 'проверьте выбранный интерфейс и права доступа.'}"
+    if any(
+        marker in normalized
+        for marker in ("permission", "access is denied", "отказано", "administrator")
+    ):
+        return (
+            "Захват недоступен: не хватает прав администратора. Запустите приложение "
+            "и нажмите «Проверить снова»."
+        )
+    if any(marker in normalized for marker in ("interface", "device", "устройство", "интерфейс")):
+        return (
+            "Захват недоступен: выбранный интерфейс не отвечает. Выберите интерфейс со статусом "
+            "«Активен» и нажмите «Проверить снова»."
+        )
+    return "Захват не запущен. Проверьте Npcap, активный интерфейс и права администратора."

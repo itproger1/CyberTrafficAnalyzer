@@ -242,12 +242,14 @@ class CaptureStatistics:
 
     Attributes:
         frames_received: кадров принято источником.
+        bytes_received: объём сырых кадров, принятых источником.
         frames_dropped_driver: кадров потеряно драйвером захвата.
         frames_dropped_queue: кадров потеряно очередью приложения.
         decode_errors: кадров отбраковано декодером.
     """
 
     frames_received: int = 0
+    bytes_received: int | None = None
     frames_dropped_driver: int = 0
     frames_dropped_queue: int = 0
     decode_errors: int = 0
@@ -260,11 +262,14 @@ class CaptureStatistics:
         """
         for name in (
             "frames_received",
+            "bytes_received",
             "frames_dropped_driver",
             "frames_dropped_queue",
             "decode_errors",
         ):
-            value: int = getattr(self, name)
+            value: int | None = getattr(self, name)
+            if value is None:
+                continue
             if value < 0:
                 raise DomainError(f"Счётчик {name} не может быть отрицательным, получено {value}")
 

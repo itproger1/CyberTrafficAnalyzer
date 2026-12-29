@@ -138,6 +138,7 @@ def record_batch(
     dropped_driver: int,
     dropped_queue: int,
     decode_errors: int | None = None,
+    bytes_received: int | None = None,
 ) -> CaptureStatistics:
     """Возвращает счётчики после очередной партии кадров источника.
 
@@ -151,6 +152,8 @@ def record_batch(
         dropped_driver: накопительное число потерь драйвера.
         dropped_queue: накопительное число потерь очереди.
         decode_errors: накопительное число ошибок декодирования; ``None`` —
+            оставить прежнее значение.
+        bytes_received: накопительный объём принятых кадров; ``None`` —
             оставить прежнее значение.
 
     Returns:
@@ -167,6 +170,11 @@ def record_batch(
     )
     if decode_errors is not None:
         targets = (*targets, ("decode_errors", decode_errors, stats.decode_errors))
+    if bytes_received is not None:
+        targets = (
+            *targets,
+            ("bytes_received", bytes_received, stats.bytes_received or 0),
+        )
     for name, new_value, old_value in targets:
         if new_value < 0:
             raise DomainError(f"Счётчик {name} не может быть отрицательным, получено {new_value}")
@@ -175,6 +183,7 @@ def record_batch(
             raise DomainError(msg)
     return CaptureStatistics(
         frames_received=received,
+        bytes_received=stats.bytes_received if bytes_received is None else bytes_received,
         frames_dropped_driver=dropped_driver,
         frames_dropped_queue=dropped_queue,
         decode_errors=stats.decode_errors if decode_errors is None else decode_errors,

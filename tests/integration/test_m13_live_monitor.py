@@ -18,6 +18,7 @@ from cybertraffic_analyzer.domain.network.entities.capture import (
     SourceMetadata,
 )
 from cybertraffic_analyzer.domain.network.services.capture_service import open_session
+from cybertraffic_analyzer.presentation.controllers.live_monitor_controller import InterfaceRow
 from cybertraffic_analyzer.presentation.views.live_monitor_page import LiveMonitorPage
 
 
@@ -104,6 +105,17 @@ def test_bootstrap_wires_live_monitor_page_without_pipeline_leak(
         assert page is not container._lifecycle.pipeline
         assert container.query_live_monitor.execute().available is False
         assert container.live_monitor_controller._lifecycle is container.live_capture_lifecycle
+        assert len(page._metric_cards) == 4
+        assert page._advanced_body.isHidden()
+        page._operation_finished(
+            "interfaces",
+            (
+                InterfaceRow("down", "Ethernet", "Disconnected", False, False, ()),
+                InterfaceRow("wifi", "Wi-Fi", "Wireless", False, True, ("10.0.0.8",)),
+            ),
+        )
+        assert page._interface.currentData() == "wifi"
+        assert "[Активен]" in page._interface.currentText()
     finally:
         assert container.shutdown().successful
 

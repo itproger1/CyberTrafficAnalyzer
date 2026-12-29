@@ -308,6 +308,8 @@ def test_shell_wires_pcap_page_and_progress_stays_busy_without_a_fake_percent(
     try:
         page = container.shell_registry.create_page("02")
         assert isinstance(page, PcapAnalyzerPage)
+        assert page._metadata_body.isHidden()
+        assert page._incident_summary.text() == "Импортируйте PCAP, чтобы проверить индикатор."
         page.set_path(path)
         assert page._progress.isHidden() is False
         assert (page._progress.minimum(), page._progress.maximum()) == (0, 0)

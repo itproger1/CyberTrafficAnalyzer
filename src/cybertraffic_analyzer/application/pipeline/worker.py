@@ -731,6 +731,7 @@ class ProcessingWorker:
             source_stats.frames_dropped_driver,
             report.frames_dropped_queue if report is not None else 0,
             decode_errors=self._decode_errors,
+            bytes_received=source_stats.bytes_received,
         )
         return self._stats
 

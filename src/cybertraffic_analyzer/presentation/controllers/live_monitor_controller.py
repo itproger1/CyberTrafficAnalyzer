@@ -25,6 +25,11 @@ from cybertraffic_analyzer.presentation.components.query_executor import (
     QuerySubmissionStatus,
 )
 from cybertraffic_analyzer.presentation.components.refresh_coordinator import RefreshCoordinator
+from cybertraffic_analyzer.presentation.controllers.diagnostics_controller import (
+    DiagnosticsController,
+    DiagnosticsOutcome,
+    PlatformDiagnosticsView,
+)
 
 _T = TypeVar("_T")
 
@@ -70,6 +75,7 @@ class LiveMonitorController(QObject):
         query_interfaces: QueryInterfacesUseCase,
         lifecycle: LiveCaptureLifecyclePort,
         executor: QueryExecutor,
+        diagnostics_controller: DiagnosticsController | None = None,
         parent: QObject | None = None,
     ) -> None:
         """Store only Application boundaries and one shared bounded executor."""
@@ -78,6 +84,7 @@ class LiveMonitorController(QObject):
         self._query_interfaces = query_interfaces
         self._lifecycle = lifecycle
         self._executor = executor
+        self._diagnostics_controller = diagnostics_controller
         self.refresh_coordinator = RefreshCoordinator(executor, self)
 
     def query_live_monitor(self) -> LiveMonitorSnapshot:
@@ -127,6 +134,14 @@ class LiveMonitorController(QObject):
             )
 
         return self._submit("capabilities", operation)
+
+    def query_diagnostics(
+        self,
+    ) -> QuerySubmission[DiagnosticsOutcome[PlatformDiagnosticsView] | None]:
+        """Run the read-only Npcap/permission probe away from the GUI thread."""
+        if self._diagnostics_controller is None:
+            return self._submit("diagnostics", lambda: None)
+        return self._submit("diagnostics", self._diagnostics_controller.query)
 
     def start_capture(self, interface_id: str) -> QuerySubmission[SessionStartResult]:
         """Start capture through the lifecycle boundary without blocking Qt."""

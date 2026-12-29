@@ -8,8 +8,10 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
     QComboBox,
     QGridLayout,
+    QHBoxLayout,
     QLabel,
     QPushButton,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -20,13 +22,21 @@ from cybertraffic_analyzer.application.pipeline.pipeline_errors import (
     ShutdownReport,
 )
 from cybertraffic_analyzer.presentation.components.page_state import PageState, PageStatus
+from cybertraffic_analyzer.presentation.components.result_card import ResultCard
 from cybertraffic_analyzer.presentation.components.ui_primitives import PageHeader, Panel
+from cybertraffic_analyzer.presentation.controllers.diagnostics_controller import (
+    DiagnosticsOutcome,
+    PlatformDiagnosticsView,
+)
 from cybertraffic_analyzer.presentation.controllers.live_monitor_controller import (
     InterfaceRow,
     LiveInterfaceCapabilities,
     LiveMonitorController,
 )
-from cybertraffic_analyzer.presentation.formatting import humanize_capture_error
+from cybertraffic_analyzer.presentation.formatting import (
+    format_bytes,
+    humanize_capture_error,
+)
 from cybertraffic_analyzer.presentation.i18n import display_enum, tr
 
 
@@ -43,6 +53,7 @@ class LiveMonitorPage(QWidget):
         self._interfaces_loaded = False
         self._diagnostic: str | None = None
         self._labels: dict[str, QLabel] = {}
+        self._metric_cards: dict[str, ResultCard] = {}
 
         title = PageHeader(
             "Мониторинг трафика",
@@ -52,8 +63,14 @@ class LiveMonitorPage(QWidget):
         self._status = QLabel(tr("capture_loading"), self)
         self._status.setObjectName("MutedText")
         self._interface = QComboBox(self)
-        self._capabilities = QLabel(f"Возможности: {tr('unavailable')}", self)
-        self._capabilities.setWordWrap(True)
+        self._diagnostic_banner = QLabel(self)
+        self._diagnostic_banner.setObjectName("WarningBanner")
+        self._diagnostic_banner.setWordWrap(True)
+        self._diagnostic_banner.setVisible(False)
+        self._retry_button = QPushButton("Проверить снова", self)
+        self._retry_button.setProperty("buttonRole", "secondary")
+        self._retry_button.setVisible(False)
+        self._retry_button.clicked.connect(self._retry_diagnostics)
         start = QPushButton(tr("start_capture"), self)
         stop = QPushButton(tr("stop_capture"), self)
         start.clicked.connect(self._start)
@@ -64,46 +81,58 @@ class LiveMonitorPage(QWidget):
         controls.addWidget(self._interface, 0, 1)
         controls.addWidget(start, 0, 2)
         controls.addWidget(stop, 0, 3)
-        controls.addWidget(self._capabilities, 1, 0, 1, 4)
-
-        metrics = QGridLayout()
-        for row, key, label in (
-            (0, "capture_state", tr("capture_status")),
-            (0, "session_id", tr("session_id")),
-            (1, "frames_received", "Получено кадров"),
-            (1, "frames_decoded", "Декодировано кадров"),
-            (2, "frames_dropped", "Потеряно кадров"),
-            (2, "bytes_received", tr("bytes")),
-            (3, "flows", tr("opened_closed_flows")),
-            (3, "events", tr("events")),
-            (4, "queues", tr("queue_depth")),
-            (4, "writer_health", tr("writer_state")),
-            (5, "throughput", tr("throughput")),
-            (5, "last_error", tr("last_error")),
-        ):
-            left_column = key in {
-                "capture_state",
-                "frames_received",
-                "frames_dropped",
-                "flows",
-                "queues",
-                "throughput",
-            }
-            metrics.addWidget(QLabel(label, self), row, 0 if left_column else 2)
-            value = QLabel(tr("unavailable"), self)
-            value.setTextInteractionFlags(value.textInteractionFlags())
-            value.setWordWrap(True)
-            self._labels[key] = value
-            metrics.addWidget(value, row, 1 if left_column else 3)
+        diagnostic_row = QHBoxLayout()
+        diagnostic_row.addWidget(self._diagnostic_banner, 1)
+        diagnostic_row.addWidget(self._retry_button)
 
         layout = QVBoxLayout(self)
         layout.addWidget(title)
         status_panel = Panel("Состояние и управление захватом", self)
         status_panel.content_layout.addWidget(self._status)
         status_panel.content_layout.addLayout(controls)
+        status_panel.content_layout.addLayout(diagnostic_row)
         layout.addWidget(status_panel)
-        metrics_panel = Panel("Операционные показатели", self)
+
+        metrics_panel = Panel("Текущая сводка", self)
+        metrics = QHBoxLayout()
+        for key, label in (
+            ("capture_state", "Статус"),
+            ("frames_received", "Поймано пакетов"),
+            ("bytes_received", "Объём данных"),
+            ("events", "Обнаружено угроз"),
+        ):
+            card = ResultCard(label, self)
+            self._metric_cards[key] = card
+            metrics.addWidget(card)
         metrics_panel.content_layout.addLayout(metrics)
+        self._advanced_toggle = QToolButton(metrics_panel)
+        self._advanced_toggle.setText("Показать расширенную диагностику")
+        self._advanced_toggle.setCheckable(True)
+        self._advanced_toggle.setProperty("buttonRole", "secondary")
+        self._advanced_toggle.clicked.connect(self._toggle_advanced)
+        metrics_panel.content_layout.addWidget(self._advanced_toggle)
+        self._advanced_body = QWidget(metrics_panel)
+        advanced_layout = QGridLayout(self._advanced_body)
+        for row, key, label in (
+            (0, "session_id", tr("session_id")),
+            (0, "frames_decoded", "Декодировано пакетов"),
+            (1, "frames_dropped", "Потеряно пакетов"),
+            (1, "flows", tr("opened_closed_flows")),
+            (2, "queues", tr("queue_depth")),
+            (2, "writer_health", tr("writer_state")),
+            (3, "throughput", tr("throughput")),
+            (3, "last_error", tr("last_error")),
+            (4, "capabilities", "Возможности источника"),
+        ):
+            advanced_layout.addWidget(
+                QLabel(label, self._advanced_body), row, 0 if row % 2 == 0 else 2
+            )
+            value = QLabel(tr("unavailable"), self._advanced_body)
+            value.setWordWrap(True)
+            self._labels[key] = value
+            advanced_layout.addWidget(value, row, 1 if row % 2 == 0 else 3)
+        self._advanced_body.setVisible(False)
+        metrics_panel.content_layout.addWidget(self._advanced_body)
         layout.addWidget(metrics_panel)
         layout.addStretch(1)
 
@@ -122,6 +151,7 @@ class LiveMonitorPage(QWidget):
         if not self._interfaces_loaded:
             self._interfaces_loaded = True
             self._controller.query_interfaces()
+            self._controller.query_diagnostics()
         self._controller.refresh()
 
     def _interface_changed(self, index: int) -> None:
@@ -146,10 +176,30 @@ class LiveMonitorPage(QWidget):
         """Показывает диагностику и держит её до следующего действия пользователя."""
         self._diagnostic = text
         self._status.setText(text)
+        self._diagnostic_banner.setText(text)
+        self._diagnostic_banner.setVisible(True)
+        self._retry_button.setVisible(True)
 
     def _clear_diagnostic(self) -> None:
         """Снимает активную диагностику после действия пользователя."""
         self._diagnostic = None
+        self._diagnostic_banner.clear()
+        self._diagnostic_banner.setVisible(False)
+        self._retry_button.setVisible(False)
+
+    def _retry_diagnostics(self) -> None:
+        """Re-enumerate interfaces and re-check the selected capture source."""
+        self._clear_diagnostic()
+        self._interfaces_loaded = False
+        self._set_status("Проверяю Npcap, права и сетевые интерфейсы…")
+        self.refresh()
+
+    def _toggle_advanced(self, expanded: bool) -> None:
+        """Keep queue and writer internals available without making them default UI."""
+        self._advanced_body.setVisible(expanded)
+        self._advanced_toggle.setText(
+            "Скрыть расширенную диагностику" if expanded else "Показать расширенную диагностику"
+        )
 
     def _start(self) -> None:
         """Submit start without executing source or pipeline work on Qt."""
@@ -187,25 +237,69 @@ class LiveMonitorPage(QWidget):
         """Show lifecycle/capability outcomes emitted from executor workers."""
         if operation == "interfaces":
             if isinstance(result, Exception):
-                self._set_diagnostic(tr("interfaces_unavailable", detail=result))
+                self._set_diagnostic(humanize_capture_error(result))
                 return
             self._interface.clear()
             interfaces = cast(tuple[InterfaceRow, ...], result)
-            for interface in interfaces:
-                self._interface.addItem(f"{interface.name} — {interface.description}", interface.id)
+            active_index = -1
+            for index, interface in enumerate(interfaces):
+                has_ipv4 = any("." in address for address in interface.addresses)
+                state = "Активен" if interface.is_up and has_ipv4 else "Нет сети"
+                address = next((item for item in interface.addresses if "." in item), "")
+                suffix = f" · {address}" if address else ""
+                self._interface.addItem(f"{interface.name} · [{state}]{suffix}", interface.id)
+                if active_index < 0 and interface.is_up and not interface.is_loopback and has_ipv4:
+                    active_index = index
+            if active_index >= 0:
+                self._interface.setCurrentIndex(active_index)
             self._set_status(tr("no_interfaces") if not interfaces else tr("interface_ready"))
+            if not interfaces:
+                self._set_diagnostic(
+                    "Сетевые интерфейсы не найдены. Проверьте Npcap и нажмите «Проверить снова»."
+                )
             return
         if operation == "capabilities":
             if isinstance(result, Exception):
-                self._capabilities.setText(tr("capabilities_unavailable", detail=result))
+                self._labels["capabilities"].setText(
+                    "Проверка источника не выполнена: выберите активный интерфейс и "
+                    "нажмите «Проверить снова»."
+                )
             elif isinstance(result, LiveInterfaceCapabilities):
                 capabilities = result
-                self._capabilities.setText(
+                capability_text = (
                     f"{tr('capabilities')}: "
                     f"тип={display_enum(capabilities.kind)}, "
                     f"потери драйвера={'да' if capabilities.reports_driver_drops else 'нет'}, "
                     f"темп={'да' if capabilities.supports_pacing else 'нет'}"
                 )
+                self._labels["capabilities"].setText(capability_text)
+            return
+        if operation == "diagnostics":
+            if result is None or not isinstance(result, DiagnosticsOutcome):
+                return
+            outcome = cast(DiagnosticsOutcome[PlatformDiagnosticsView], result)
+            if not outcome.ok or outcome.value is None:
+                self._set_diagnostic(
+                    "Диагностика захвата недоступна. Проверьте Npcap и права администратора."
+                )
+                return
+            diagnostics = outcome.value
+            if diagnostics.driver_available is False:
+                self._set_diagnostic(
+                    "Захват недоступен: Npcap не найден. Установите Npcap и "
+                    "нажмите «Проверить снова»."
+                )
+            elif diagnostics.permissions_granted is False:
+                self._set_diagnostic(
+                    "Захват недоступен: нужны права администратора. Перезапустите приложение "
+                    "от имени администратора."
+                )
+            elif diagnostics.capture_ready is False:
+                detail = diagnostics.errors[0] if diagnostics.errors else "интерфейс не готов"
+                self._set_diagnostic(humanize_capture_error(detail))
+            elif self._diagnostic is not None:
+                self._clear_diagnostic()
+                self._set_status("Npcap, права и интерфейсы готовы к проверке")
             return
         if operation == "start":
             if isinstance(result, Exception):
@@ -240,16 +334,16 @@ class LiveMonitorPage(QWidget):
             if snapshot.session_state is not None
             else tr("unavailable")
         )
-        self._labels["capture_state"].setText(state)
+        self._metric_cards["capture_state"].set_value(state)
         self._labels["session_id"].setText(snapshot.session_id or tr("unavailable"))
-        self._labels["frames_received"].setText(self._value(counters.frames_received))
+        self._metric_cards["frames_received"].set_value(self._value(counters.frames_received))
         self._labels["frames_decoded"].setText(self._value(counters.frames_decoded))
         self._labels["frames_dropped"].setText(self._value(counters.frames_dropped))
-        self._labels["bytes_received"].setText(self._value(counters.bytes_received))
+        self._metric_cards["bytes_received"].set_value(format_bytes(counters.bytes_received))
         self._labels["flows"].setText(
             f"{self._value(counters.flows_open)} / {self._value(counters.flows_closed)}"
         )
-        self._labels["events"].setText(self._value(counters.events_written))
+        self._metric_cards["events"].set_value(self._value(counters.events_written))
         self._labels["queues"].setText(
             f"{self._value(counters.q1_depth)} / {self._value(counters.q2_depth)}"
         )
@@ -266,6 +360,9 @@ class LiveMonitorPage(QWidget):
                 throughput_text += f" ({tr('stopped').lower()})"
         self._labels["throughput"].setText(throughput_text)
         self._labels["last_error"].setText(snapshot.last_error or tr("none"))
+        self._metric_cards["capture_state"].set_alert(
+            "critical" if snapshot.health.value in {"degraded", "stale"} else None
+        )
         self._set_status(tr("stale_snapshot") if snapshot.stale else tr("updated_status"))
 
     @staticmethod

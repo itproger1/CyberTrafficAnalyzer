@@ -47,6 +47,7 @@ from cybertraffic_analyzer.presentation.controllers.capture_controller import (
     PcapResultsSummary,
 )
 from cybertraffic_analyzer.presentation.formatting import (
+    format_bytes,
     format_count,
     format_timestamp_utc_us,
 )
@@ -104,11 +105,8 @@ class PcapAnalyzerPage(QWidget):
         controls.addWidget(self._choose_button, 0, 0)
         controls.addWidget(self._start_button, 0, 1)
         controls.addWidget(self._stop_button, 0, 2)
-        controls.addWidget(self._path, 1, 0, 1, 3)
-        controls.addWidget(self._format, 2, 0, 1, 3)
-        controls.addWidget(self._sha256, 3, 0, 1, 3)
-        controls.addWidget(self._progress_text, 4, 0, 1, 3)
-        controls.addWidget(self._progress, 5, 0, 1, 3)
+        controls.addWidget(self._progress_text, 1, 0, 1, 3)
+        controls.addWidget(self._progress, 2, 0, 1, 3)
 
         metrics = QGridLayout()
         for row, key, label in (
@@ -152,13 +150,43 @@ class PcapAnalyzerPage(QWidget):
         source_panel.content_layout.addWidget(self._status)
         source_panel.content_layout.addLayout(controls)
         source_panel.content_layout.addWidget(self._error_banner)
-        layout.addWidget(source_panel)
         results_panel = Panel(tr("persisted_analysis"), self)
         results_panel.content_layout.addLayout(metrics)
-        layout.addWidget(results_panel)
+        results_panel.setVisible(False)
         routes_panel = Panel(tr("continue_investigation"), self)
         routes_panel.content_layout.addLayout(routes)
-        layout.addWidget(routes_panel)
+
+        file_summary = QFrame(self)
+        file_summary.setProperty("cardKind", "analysis-summary")
+        file_summary_layout = QVBoxLayout(file_summary)
+        file_summary_layout.setContentsMargins(16, 12, 16, 12)
+        self._file_summary = QLabel(
+            "Файл не выбран — выберите PCAP, чтобы начать анализ.", file_summary
+        )
+        self._file_summary.setObjectName("AnalysisSummary")
+        self._file_summary.setWordWrap(True)
+        file_summary_layout.addWidget(self._file_summary)
+        self._metadata_toggle = QToolButton(file_summary)
+        self._metadata_toggle.setText("Показать метаданные файла и сессии")
+        self._metadata_toggle.setCheckable(True)
+        self._metadata_toggle.setProperty("buttonRole", "secondary")
+        self._metadata_toggle.clicked.connect(self._toggle_metadata)
+        file_summary_layout.addWidget(self._metadata_toggle)
+        self._metadata_body = QFrame(file_summary)
+        self._metadata_body.setProperty("cardKind", "analysis-details")
+        metadata_layout = QGridLayout(self._metadata_body)
+        metadata_layout.addWidget(QLabel("Файл", self._metadata_body), 0, 0)
+        metadata_layout.addWidget(self._path, 0, 1)
+        metadata_layout.addWidget(QLabel("Формат", self._metadata_body), 1, 0)
+        metadata_layout.addWidget(self._format, 1, 1)
+        metadata_layout.addWidget(QLabel("Сессия", self._metadata_body), 2, 0)
+        self._metadata_session = QLabel("ID сессии: —", self._metadata_body)
+        self._metadata_session.setObjectName("MonoValue")
+        metadata_layout.addWidget(self._metadata_session, 2, 1)
+        metadata_layout.addWidget(QLabel("Контрольная сумма", self._metadata_body), 3, 0)
+        metadata_layout.addWidget(self._sha256, 3, 1)
+        self._metadata_body.setVisible(False)
+        file_summary_layout.addWidget(self._metadata_body)
 
         self._target_ip = QLineEdit("93.152.209.36", self)
         self._target_ip.setMinimumWidth(150)
@@ -182,6 +210,7 @@ class PcapAnalyzerPage(QWidget):
 
         incident_card = QFrame(self)
         incident_card.setProperty("cardKind", "incident-summary")
+        self._incident_card = incident_card
         incident_layout = QVBoxLayout(incident_card)
         incident_layout.setContentsMargins(16, 14, 16, 14)
         incident_header = QHBoxLayout()
@@ -218,6 +247,7 @@ class PcapAnalyzerPage(QWidget):
             value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             value.setToolTip("Нажмите кнопку справа, чтобы скопировать значение")
             copy_button = QToolButton(card)
+            copy_button.setObjectName("CopyFactButton")
             copy_button.setText("⧉")
             copy_button.setToolTip("Скопировать")
             copy_button.clicked.connect(
@@ -280,7 +310,10 @@ class PcapAnalyzerPage(QWidget):
             "parser": self._details_stats,
         }
         self._set_investigation_empty()
+        layout.addWidget(file_summary)
         layout.addWidget(investigation_panel)
+        layout.addWidget(source_panel)
+        layout.addWidget(routes_panel)
         layout.addStretch(1)
 
         self._controller.refresh_coordinator.state_changed.connect(self._status_changed)
@@ -314,6 +347,10 @@ class PcapAnalyzerPage(QWidget):
         self._progress_text.setText(tr("indeterminate_progress"))
         self._status.setText(tr("preparing_file"))
         self._set_investigation_empty()
+        self._file_summary.setText(f"Файл выбран: {selected.name} — подготовка анализа…")
+        self._metadata_body.setVisible(False)
+        self._metadata_toggle.setChecked(False)
+        self._metadata_toggle.setText("Показать метаданные файла и сессии")
         self._controller.prepare(selected)
 
     def refresh(self) -> None:
@@ -426,6 +463,7 @@ class PcapAnalyzerPage(QWidget):
             self._labels["events"].setText(str(summary.events_count))
             self._persisted_events_count = summary.events_count
             self._persisted_event_rule_ids = summary.event_rule_ids
+            self._update_file_summary()
             self._status.setText(tr("data_refreshed"))
             self.data_updated.emit()
             if self._investigation_requested != str(self._selected_path):
@@ -445,6 +483,7 @@ class PcapAnalyzerPage(QWidget):
         self._last_snapshot = snapshot
         self._labels["state"].setText(display_enum(snapshot.state))
         self._labels["session"].setText(snapshot.session_id or tr("unavailable"))
+        self._metadata_session.setText(f"ID сессии: {snapshot.session_id or '—'}")
         self._labels["packets"].setText(
             tr("unavailable")
             if snapshot.packets_processed is None
@@ -455,6 +494,7 @@ class PcapAnalyzerPage(QWidget):
         )
         self._error_banner.setText(snapshot.error_message or "")
         self._error_banner.setVisible(bool(snapshot.error_message))
+        self._update_file_summary()
         if snapshot.preparation is not None:
             self._format.setText(
                 f"{tr('format')}: {display_enum(snapshot.preparation.format)}; "
@@ -511,6 +551,31 @@ class PcapAnalyzerPage(QWidget):
         self._results_requested = session_id
         self._controller.query_results(session_id)
 
+    def _update_file_summary(self) -> None:
+        """Keep the compact file banner focused on the confirmed user result."""
+        snapshot = self._last_snapshot
+        preparation = snapshot.preparation if snapshot is not None else None
+        if preparation is None:
+            return
+        filename = Path(preparation.path).name
+        if snapshot is not None and snapshot.persistence_confirmed:
+            self._file_summary.setText(
+                f"Файл проанализирован: {filename} ({format_bytes(preparation.file_bytes)}) "
+                f"• Найдено событий: {format_count(self._persisted_events_count)}"
+            )
+        else:
+            self._file_summary.setText(
+                f"Файл выбран: {filename} ({format_bytes(preparation.file_bytes)}) "
+                "• ожидается запуск анализа"
+            )
+
+    def _toggle_metadata(self, expanded: bool) -> None:
+        """Reveal technical provenance only when the user asks for it."""
+        self._metadata_body.setVisible(expanded)
+        self._metadata_toggle.setText(
+            "Скрыть метаданные файла и сессии" if expanded else "Показать метаданные файла и сессии"
+        )
+
     def _start_investigation(self, *, auto: bool = False) -> None:
         """Submit the guided read-only investigation for the selected file."""
         if self._selected_path is None:
@@ -537,12 +602,16 @@ class PcapAnalyzerPage(QWidget):
         """Render a concise incident card and keep protocol noise behind details."""
         if report.target_flow_found:
             self._verdict.set_status("ОБНАРУЖЕНА УГРОЗА · NETSUPPORT RAT", "critical")
+            self._incident_card.setProperty("statusKind", "critical")
+            self._refresh_card_style()
             self._incident_summary.setText(
                 f"Зафиксировано {format_count(report.target_packet_count)} пакетов обмена "
                 f"с вредоносным сервером {self._target_label(report)}."
             )
         else:
             self._verdict.set_status("УГРОЗ НЕ ОБНАРУЖЕНО", "ok")
+            self._incident_card.setProperty("statusKind", "ok")
+            self._refresh_card_style()
             self._incident_summary.setText(
                 f"Совпадений с индикатором {self._target_label(report)} не найдено."
             )
@@ -580,6 +649,8 @@ class PcapAnalyzerPage(QWidget):
     def _set_investigation_empty(self) -> None:
         """Reset the investigation card when a new source file is selected."""
         self._verdict.set_status("ОЖИДАНИЕ", "unknown")
+        self._incident_card.setProperty("statusKind", "unknown")
+        self._refresh_card_style()
         self._incident_summary.setText("Импортируйте PCAP, чтобы проверить индикатор.")
         self._incident_time.setText("Начало активности: —")
         for value in self._fact_values.values():
@@ -598,6 +669,12 @@ class PcapAnalyzerPage(QWidget):
             ("Скрыть" if expanded else "Показать")
             + self._details_toggle.text().removeprefix("Скрыть").removeprefix("Показать")
         )
+
+    def _refresh_card_style(self) -> None:
+        """Reapply the theme after changing the semantic incident state."""
+        style = self._incident_card.style()
+        style.unpolish(self._incident_card)
+        style.polish(self._incident_card)
 
     @staticmethod
     def _copy_fact_value(value: QLabel) -> None:

@@ -145,6 +145,20 @@ def test_record_batch_accumulates_from_zero():
     assert stats.decode_errors == 3
 
 
+def test_record_batch_keeps_real_byte_volume_when_source_exposes_it():
+    """Raw frame volume is monotonic and remains available to Live Monitor."""
+    stats = record_batch(CaptureStatistics(), 10, 0, 0, bytes_received=4096)
+
+    assert stats.bytes_received == 4096
+
+
+def test_record_batch_preserves_unknown_byte_volume():
+    """Sources without byte telemetry stay explicitly unavailable."""
+    stats = record_batch(CaptureStatistics(), 10, 0, 0)
+
+    assert stats.bytes_received is None
+
+
 def test_record_batch_keeps_decode_errors_when_none():
     stats = CaptureStatistics(frames_received=5, decode_errors=7)
     updated = record_batch(stats, 8, 0, 0)

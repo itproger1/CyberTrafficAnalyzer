@@ -1215,6 +1215,7 @@ def build_container(
             query_interfaces,
             live_capture_lifecycle,
             query_executor,
+            diagnostics_controller,
         )
 
         stop_capture = StopCaptureUseCase()

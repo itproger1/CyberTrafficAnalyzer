@@ -344,6 +344,7 @@ class LinuxLiveSource:
         self._link_layer = LinkLayer.UNKNOWN
         self._seq = 0
         self._received = 0
+        self._bytes_received = 0
         self._driver_drops = 0
         self._stop = threading.Event()
         self._lock = threading.Lock()
@@ -471,6 +472,7 @@ class LinuxLiveSource:
                 msg = f"Ошибка scapy при живом захвате на устройстве {self.device}: {exc}"
                 raise CaptureError(msg) from exc
             self._received += len(frames)
+            self._bytes_received += sum(len(frame.payload) for frame in frames)
         return BatchRead(frames=tuple(frames), eof=False)
 
     def statistics(self) -> CaptureStatistics:
@@ -494,6 +496,7 @@ class LinuxLiveSource:
                     self._refresh_driver_drops(socket)
         return CaptureStatistics(
             frames_received=self._received,
+            bytes_received=self._bytes_received,
             frames_dropped_driver=self._driver_drops,
         )
 
