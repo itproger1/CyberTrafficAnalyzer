@@ -50,6 +50,7 @@ from cybertraffic_analyzer.presentation.formatting import (
     format_bytes,
     format_count,
     format_timestamp_utc_us,
+    parse_ioc_input,
 )
 from cybertraffic_analyzer.presentation.i18n import display_enum, tr
 
@@ -232,7 +233,7 @@ class PcapAnalyzerPage(QWidget):
         node_grid = QGridLayout()
         node_grid.setSpacing(10)
 
-        def add_fact(key: str, title: str, column: int) -> None:
+        def add_fact(key: str, title: str, row: int, column: int, span: int = 1) -> None:
             card = QFrame(node_panel)
             card.setProperty("cardKind", "investigation-fact")
             card_layout = QVBoxLayout(card)
@@ -256,13 +257,14 @@ class PcapAnalyzerPage(QWidget):
             value_row.addWidget(value, 1)
             value_row.addWidget(copy_button)
             card_layout.addLayout(value_row)
-            node_grid.addWidget(card, 0, column)
+            node_grid.addWidget(card, row, column, 1, span)
             self._fact_values[key] = value
 
-        add_fact("infected_ip", "Заражённый IP", 0)
-        add_fact("hostname", "Имя компьютера", 1)
-        add_fact("username", "Учётная запись", 2)
-        add_fact("mac", "MAC-адрес", 3)
+        add_fact("infected_ip", "Заражённый IP", 0, 0)
+        add_fact("hostname", "Имя компьютера", 0, 1)
+        add_fact("username", "Учётная запись", 0, 2)
+        add_fact("mac", "MAC-адрес", 0, 3)
+        add_fact("exe_sha256", "SHA-256 загруженного EXE", 1, 0, 4)
         node_panel.content_layout.addLayout(node_grid)
 
         details_panel = Panel("Технические детали", self)
@@ -306,6 +308,7 @@ class PcapAnalyzerPage(QWidget):
             "mac": self._fact_values["mac"],
             "hostname": self._fact_values["hostname"],
             "user": self._fact_values["username"],
+            "exe_sha256": self._fact_values["exe_sha256"],
             "security": self._details_rules,
             "parser": self._details_stats,
         }
@@ -584,11 +587,15 @@ class PcapAnalyzerPage(QWidget):
             return
         try:
             port_text = self._target_port.text().strip()
+            default_port = int(port_text) if port_text else None
+            target_ip, target_port = parse_ioc_input(self._target_ip.text(), default_port)
             query = AttackInvestigationQuery(
-                target_ip=self._target_ip.text().strip(),
-                target_port=int(port_text) if port_text else None,
+                target_ip=target_ip,
+                target_port=target_port,
                 internal_network=self._internal_network.text().strip(),
             )
+            self._target_ip.setText(target_ip)
+            self._target_port.setText(str(target_port) if target_port is not None else "")
         except (TypeError, ValueError) as error:
             self._details_stats.setText(f"Статистика сессии: {error}")
             return
@@ -601,7 +608,7 @@ class PcapAnalyzerPage(QWidget):
     def _render_investigation(self, report: AttackInvestigationReport) -> None:
         """Render a concise incident card and keep protocol noise behind details."""
         if report.target_flow_found:
-            self._verdict.set_status("ОБНАРУЖЕНА УГРОЗА · NETSUPPORT RAT", "critical")
+            self._verdict.set_status("ОБНАРУЖЕНА ПОДОЗРИТЕЛЬНАЯ АКТИВНОСТЬ", "critical")
             self._incident_card.setProperty("statusKind", "critical")
             self._refresh_card_style()
             self._incident_summary.setText(
@@ -624,6 +631,7 @@ class PcapAnalyzerPage(QWidget):
         self._fact_values["hostname"].setText(hostname or "—")
         self._fact_values["username"].setText(username or "—")
         self._fact_values["mac"].setText(report.infected_macs[0] if report.infected_macs else "—")
+        self._fact_values["exe_sha256"].setText(report.exe_sha256 or "—")
 
         rules = ", ".join(self._persisted_event_rule_ids)
         if rules:

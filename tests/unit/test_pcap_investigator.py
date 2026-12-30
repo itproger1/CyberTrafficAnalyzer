@@ -9,6 +9,7 @@ from scapy.utils import wrpcap
 
 from cybertraffic_analyzer.application.dto.investigation_dto import AttackInvestigationQuery
 from cybertraffic_analyzer.infrastructure.capture.pcap_investigator import PcapInvestigator
+from cybertraffic_analyzer.presentation.formatting import parse_ioc_input
 
 
 def test_investigation_connects_ioc_to_mac_and_ad_identity(tmp_path: Path) -> None:
@@ -63,3 +64,8 @@ def test_investigation_allows_an_ip_only_indicator() -> None:
     query = AttackInvestigationQuery(target_port=None)
 
     assert query.target_port is None
+
+
+def test_ioc_input_splits_embedded_port() -> None:
+    """The compact UI field accepts an IOC written as address:port."""
+    assert parse_ioc_input("107.175.82.242:9000", 443) == ("107.175.82.242", 9000)

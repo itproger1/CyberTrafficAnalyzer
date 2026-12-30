@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import re
 from collections import Counter
@@ -13,6 +14,7 @@ from scapy.layers.dhcp import DHCP
 from scapy.layers.dns import DNS
 from scapy.layers.inet import IP, TCP, UDP
 from scapy.layers.inet6 import IPv6
+from scapy.layers.kerberos import Kerberos
 from scapy.layers.l2 import CookedLinux, Ether, Loopback
 from scapy.layers.ppp import PPP
 from scapy.packet import Raw
@@ -47,9 +49,9 @@ _BUILDERS: dict[LinkLayer, Any] = {
 _ASCII_STRING = re.compile(rb"[A-Za-z0-9][A-Za-z0-9_.$@/\\-]{2,63}")
 _UTF16_STRING = re.compile(rb"(?:[A-Za-z0-9][\x00]){3,63}")
 _USER_PATTERNS = (
-    re.compile(r"(?i)theluckyturkey[\\/]+([a-z0-9._$-]{2,64})"),
+    re.compile(r"(?i)[a-z0-9.-]+[\\/]+([a-z0-9._$-]{2,64})"),
     re.compile(r"(?i)(?:user(?:name)?|account|principal|client)[=:\s]+([a-z0-9._$-]{2,64})"),
-    re.compile(r"(?i)([a-z0-9._$-]{2,64})@theluckyturkey(?:\.[a-z0-9.-]+)?"),
+    re.compile(r"(?i)([a-z0-9._$-]{2,64})@[a-z0-9.-]+"),
 )
 _HOST_PATTERNS = (
     re.compile(r"(?i)(?:host(?:name)?|computer(?:name)?)[=:\s]+([a-z0-9][a-z0-9_.-]{2,63})"),
@@ -58,6 +60,8 @@ _HOST_PATTERNS = (
 _IGNORED_IDENTITY_VALUES = frozenset(
     {"host", "user", "client", "account", "principal", "ldapservicename", "servicename"}
 )
+_IDENTITY_PORTS = frozenset({53, 67, 68, 88, 137, 138, 389, 445, 464, 5355, 636, 3268, 3269})
+_StreamKey = tuple[str, int, str, int]
 
 
 class PcapInvestigator:
@@ -67,7 +71,7 @@ class PcapInvestigator:
         """Find the target flow, peer identity and readable AD clues."""
         target = ipaddress.ip_address(query.target_ip)
         network = ipaddress.ip_network(query.internal_network, strict=False)
-        excluded = frozenset(query.excluded_ips)
+        excluded = frozenset(query.excluded_ips or ())
         frames = PcapFileSource(path)
         packets_scanned = 0
         target_packets = 0
@@ -75,8 +79,11 @@ class PcapInvestigator:
         infected_counts: Counter[str] = Counter()
         macs_by_ip: dict[str, set[str]] = {}
         identity_candidates: list[tuple[str, str, tuple[int, ...], bytes, Any]] = []
+        target_streams: dict[_StreamKey, list[tuple[int, bytes]]] = {}
         hostnames: set[str] = set()
         users: set[str] = set()
+        protocol_users: set[str] = set()
+        user_scores: Counter[str] = Counter()
         related_domains: set[str] = set()
         try:
             frames.open()
@@ -106,6 +113,14 @@ class PcapInvestigator:
                         peer_address = ipaddress.ip_address(peer)
                         if peer_address in network and peer not in excluded:
                             infected_counts[peer] += 1
+                        tcp = packet.getlayer(TCP)
+                        payload = self._payload(packet)
+                        if tcp is not None and payload:
+                            stream_key = self._stream_key(source, destination, ports)
+                            if stream_key is not None:
+                                target_streams.setdefault(stream_key, []).append(
+                                    (int(tcp.seq), payload)
+                                )
 
                     source_mac = self._source_mac(packet)
                     if source_mac and source in macs_by_ip:
@@ -117,12 +132,10 @@ class PcapInvestigator:
                         macs_by_ip.setdefault(source, set()).add(source_mac)
 
                     if (
-                        (
-                            query.domain_controller_ip is None
-                            or destination == query.domain_controller_ip
-                        )
-                        and source_ip in network
+                        source_ip in network
                         and source not in excluded
+                        and destination_ip in network
+                        and destination_ip != network.broadcast_address
                     ):
                         identity_candidates.append(
                             (source, destination, ports, self._payload(packet), packet)
@@ -134,6 +147,9 @@ class PcapInvestigator:
 
         infected_ip = self._most_likely_infected(infected_counts)
         selected_macs = tuple(sorted(macs_by_ip.get(infected_ip or "", set())))
+        controller_ip = self._select_domain_controller(
+            identity_candidates, infected_ip, query.domain_controller_ip
+        )
         identity_payloads: list[bytes] = []
         if infected_ip is not None:
             for source, destination, ports, payload, packet in identity_candidates:
@@ -142,11 +158,21 @@ class PcapInvestigator:
                     destination,
                     ports,
                     infected_ip,
-                    query.domain_controller_ip,
+                    controller_ip,
                 ):
                     identity_payloads.append(payload)
-                    self._collect_protocol_identity(packet, hostnames, users, related_domains)
-                    self._collect_text_identity(payload, hostnames, users)
+                    self._collect_protocol_identity(
+                        packet,
+                        hostnames,
+                        users,
+                        related_domains,
+                        protocol_users,
+                        user_scores,
+                    )
+                    self._collect_text_identity(payload, hostnames, users, user_scores)
+        clean_users = tuple(user for user, _score in user_scores.most_common(1))
+        if not clean_users:
+            clean_users = tuple(sorted(protocol_users or users))
         notes: tuple[str, ...] = (
             "Имя компьютера и пользователь ищутся в DHCP/DNS/NBNS/LLMNR и "
             "читаемых строках AD-трафика.",
@@ -179,14 +205,15 @@ class PcapInvestigator:
             infected_ip=infected_ip,
             infected_macs=selected_macs,
             hostnames=tuple(sorted(hostnames)),
-            user_accounts=tuple(sorted(users)),
+            user_accounts=clean_users,
             security_evidence=evidence,
             packets_scanned=packets_scanned,
             parser_status=parser_status,
             notes=notes,
             hostname=next(iter(sorted(hostnames)), None),
-            username=next(iter(sorted(users)), None),
+            username=next(iter(clean_users), None),
             related_domains=tuple(sorted(related_domains)),
+            exe_sha256=self._extract_exe_sha256(target_streams),
         )
 
     @staticmethod
@@ -219,6 +246,16 @@ class PcapInvestigator:
         return str(source).lower() if source and ":" in str(source) else None
 
     @staticmethod
+    def _stream_key(source: str, destination: str, ports: tuple[int, ...]) -> _StreamKey | None:
+        """Return one stable key for both directions of a TCP conversation."""
+        if len(ports) != 2:
+            return None
+        first = (source, ports[0])
+        second = (destination, ports[1])
+        left, right = sorted((first, second))
+        return left[0], left[1], right[0], right[1]
+
+    @staticmethod
     def _payload(packet: Any) -> bytes:
         raw = packet.getlayer(Raw)
         if raw is not None:
@@ -233,6 +270,25 @@ class PcapInvestigator:
     def _most_likely_infected(counts: Counter[str]) -> str | None:
         return counts.most_common(1)[0][0] if counts else None
 
+    @classmethod
+    def _select_domain_controller(
+        cls,
+        candidates: list[tuple[str, str, tuple[int, ...], bytes, Any]],
+        infected_ip: str | None,
+        preferred_ip: str | None,
+    ) -> str | None:
+        """Prefer the configured .10 host, then infer a controller from AD traffic."""
+        if infected_ip is None:
+            return preferred_ip
+        destinations = [
+            destination
+            for source, destination, ports, _payload, _packet in candidates
+            if source == infected_ip and bool(set(ports) & _IDENTITY_PORTS)
+        ]
+        if preferred_ip is not None and preferred_ip in destinations:
+            return preferred_ip
+        return Counter(destinations).most_common(1)[0][0] if destinations else preferred_ip
+
     @staticmethod
     def _is_identity_packet(
         source: str,
@@ -245,9 +301,7 @@ class PcapInvestigator:
             return False
         if domain_controller_ip is not None and destination != domain_controller_ip:
             return False
-        return not ports or bool(
-            set(ports) & {53, 67, 68, 88, 137, 138, 389, 445, 464, 5355, 636, 3268, 3269}
-        )
+        return not ports or bool(set(ports) & _IDENTITY_PORTS)
 
     @staticmethod
     def _collect_protocol_identity(
@@ -255,6 +309,8 @@ class PcapInvestigator:
         hostnames: set[str],
         users: set[str],
         related_domains: set[str],
+        protocol_users: set[str] | None = None,
+        user_scores: Counter[str] | None = None,
     ) -> None:
         dhcp = packet.getlayer(DHCP)
         if dhcp is not None:
@@ -270,11 +326,33 @@ class PcapInvestigator:
         if dns is not None and getattr(dns, "qd", None) is not None:
             name = getattr(dns.qd, "qname", b"")
             text = PcapInvestigator._as_text(name).rstrip(".")
-            if text and text.lower() not in {"theluckyturkey", "theluckyturkey.local"}:
+            if text:
                 related_domains.add(text)
+        kerberos = packet.getlayer(Kerberos)
+        root = getattr(kerberos, "root", None) if kerberos is not None else None
+        request_body = getattr(root, "reqBody", None)
+        principal = getattr(request_body, "cname", None)
+        for value in getattr(principal, "nameString", ()) or ():
+            identity = PcapInvestigator._as_text(value)
+            if identity.endswith("$"):
+                PcapInvestigator._add_hostname(identity[:-1], hostnames)
+            else:
+                candidates: set[str] = set()
+                PcapInvestigator._add_username(identity, candidates, hostnames)
+                users.update(candidates)
+                if protocol_users is not None:
+                    protocol_users.update(candidates)
+                if user_scores is not None:
+                    for candidate in candidates:
+                        user_scores[candidate] += 10
 
     @staticmethod
-    def _collect_text_identity(payload: bytes, hostnames: set[str], users: set[str]) -> None:
+    def _collect_text_identity(
+        payload: bytes,
+        hostnames: set[str],
+        users: set[str],
+        user_scores: Counter[str] | None = None,
+    ) -> None:
         if not payload:
             return
         strings = [
@@ -284,9 +362,14 @@ class PcapInvestigator:
             match.group().decode("utf-16le", "ignore") for match in _UTF16_STRING.finditer(payload)
         )
         text = "\n".join(strings)
-        for pattern in _USER_PATTERNS:
+        for pattern_index, pattern in enumerate(_USER_PATTERNS):
             for match in pattern.finditer(text):
+                before = set(users)
                 PcapInvestigator._add_username(match.group(1), users, hostnames)
+                if user_scores is not None:
+                    weight = 3 if pattern_index == 1 else 1
+                    for candidate in users - before:
+                        user_scores[candidate] += weight
         for pattern in _HOST_PATTERNS:
             for match in pattern.finditer(text):
                 PcapInvestigator._add_hostname(match.group(1), hostnames)
@@ -300,7 +383,6 @@ class PcapInvestigator:
             or candidate.startswith("_")
             or candidate.endswith("$")
             or candidate.lower().endswith("-dc")
-            or "luckyturkey-dc" in candidate.lower()
             or candidate.lower() in _IGNORED_IDENTITY_VALUES
         ):
             return
@@ -314,6 +396,8 @@ class PcapInvestigator:
         if (
             not candidate
             or candidate.endswith("$")
+            or candidate.isdigit()
+            or len(candidate) < 3
             or "." in candidate
             or candidate.lower() in _IGNORED_IDENTITY_VALUES
             or candidate.upper() in hostnames
@@ -324,6 +408,63 @@ class PcapInvestigator:
 
     @staticmethod
     def _as_text(value: object) -> str:
+        value = getattr(value, "val", value)
         if isinstance(value, bytes):
             return value.decode("utf-8", "ignore").strip("\x00 \t\r\n")
         return str(value).strip("\x00 \t\r\n")
+
+    @classmethod
+    def _extract_exe_sha256(cls, streams: dict[_StreamKey, list[tuple[int, bytes]]]) -> str | None:
+        """Find a PE body in target TCP streams and hash the reassembled bytes."""
+        for segments in streams.values():
+            data = cls._reassemble_tcp(segments)
+            for candidate in cls._exe_candidates(data):
+                return hashlib.sha256(candidate).hexdigest()
+        return None
+
+    @staticmethod
+    def _reassemble_tcp(segments: list[tuple[int, bytes]]) -> bytes:
+        """Reassemble captured TCP payloads by sequence number, ignoring retransmits."""
+        assembled = bytearray()
+        end: int | None = None
+        for sequence, payload in sorted(segments, key=lambda item: item[0]):
+            if end is None:
+                assembled.extend(payload)
+                end = sequence + len(payload)
+            elif sequence > end:
+                assembled.extend(b"\x00" * (sequence - end))
+                assembled.extend(payload)
+                end = sequence + len(payload)
+            elif sequence + len(payload) > end:
+                assembled.extend(payload[end - sequence :])
+                end = sequence + len(payload)
+        return bytes(assembled)
+
+    @classmethod
+    def _exe_candidates(cls, data: bytes) -> tuple[bytes, ...]:
+        """Yield complete PE bodies, honoring an HTTP Content-Length when present."""
+        candidates: list[bytes] = []
+        offsets = [0]
+        for marker in (b"\r\n\r\n", b"\n\n"):
+            position = data.find(marker)
+            if position >= 0:
+                offsets.append(position + len(marker))
+        for offset in offsets:
+            if data[offset : offset + 2] != b"MZ":
+                continue
+            body = data[offset:]
+            if len(body) < 0x40:
+                continue
+            pe_offset = int.from_bytes(body[0x3C:0x40], "little")
+            if pe_offset < 4 or body[pe_offset : pe_offset + 4] != b"PE\x00\x00":
+                continue
+            length = cls._content_length(data[:offset])
+            if length is not None and length <= len(body):
+                body = body[:length]
+            candidates.append(body)
+        return tuple(candidates)
+
+    @staticmethod
+    def _content_length(headers: bytes) -> int | None:
+        match = re.search(rb"(?im)^content-length\s*:\s*(\d+)\s*$", headers)
+        return int(match.group(1)) if match else None

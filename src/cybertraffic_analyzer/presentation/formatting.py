@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 from datetime import UTC, datetime
 
 
@@ -60,3 +61,19 @@ def humanize_capture_error(detail: object) -> str:
             "«Активен» и нажмите «Проверить снова»."
         )
     return "Захват не запущен. Проверьте Npcap, активный интерфейс и права администратора."
+
+
+def parse_ioc_input(value: str, default_port: int | None) -> tuple[str, int | None]:
+    """Split an IPv4/IPv6-free IOC field such as ``107.175.82.242:9000``."""
+    text = value.strip()
+    if not text:
+        raise ValueError("Введите внешний IP-адрес или индикатор")
+    if ":" in text and text.rsplit(":", 1)[1].isdigit():
+        address, port_text = text.rsplit(":", 1)
+        port = int(port_text)
+        if not 1 <= port <= 65535:
+            raise ValueError("Порт цели должен быть в диапазоне 1–65535")
+        ipaddress.ip_address(address)
+        return address, port
+    ipaddress.ip_address(text)
+    return text, default_port

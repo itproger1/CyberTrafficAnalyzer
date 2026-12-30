@@ -305,12 +305,14 @@ class LiveMonitorPage(QWidget):
             if isinstance(result, Exception):
                 self._set_diagnostic(humanize_capture_error(result))
             else:
-                outcome = cast(SessionStartResult, result)
-                if outcome.ok:
+                start_outcome = cast(SessionStartResult, result)
+                if start_outcome.ok:
                     self._set_status(tr("capture_started"))
                 else:
                     self._set_diagnostic(
-                        humanize_capture_error(outcome.reason or tr("capture_start_rejected"))
+                        humanize_capture_error(
+                            start_outcome.reason or tr("capture_start_rejected")
+                        )
                     )
             return
         if operation == "stop":
